@@ -4,7 +4,12 @@ import { rawPool } from '../src/db.js';
 import { searchPathSql } from '../src/eventContext.js';
 import { hashPassword } from '../src/auth.js';
 
-const password = 'BIMTEKREVIT2026';
+const password = process.env.BIMTEK_LO_PASSWORD;
+if (!password || password.length < 8) {
+  console.error('Set BIMTEK_LO_PASSWORD minimal 8 karakter sebelum menjalankan script maintenance ini.');
+  await rawPool.end();
+  process.exit(1);
+}
 const credentialsPath = '../data/kredensial-lo-baru-tahap4.local';
 const norm = (value) => String(value || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
 const words = (value) => String(value).trim().split(/\s+/).map(norm).filter(Boolean);

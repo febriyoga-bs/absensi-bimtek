@@ -195,6 +195,6 @@ Jalankan di belakang Caddy/Nginx dengan HTTPS. Kalau `R2_BUCKET` dikosongkan, fo
 
 ## Dokumentasi pengembang dan penerus maintenance
 
-Mulai dari [indeks dokumentasi](docs/README.md), lalu baca [PRD](docs/PRD.md), [Arsitektur Web](docs/ARSITEKTUR-WEB.md), dan [Panduan Pemula dan Maintenance](docs/PANDUAN-PEMULA-DAN-MAINTENANCE.md). Dokumen menjelaskan kebutuhan produk, implementasi saat ini, setup PowerShell, alur pengembangan, deployment, backup/restore, dan troubleshooting.
+Mulai dari [indeks dokumentasi](docs/README.md), [kebijakan file repository dan data lokal](docs/REPOSITORY.md), [migrasi satu skema](docs/MIGRASI-SATU-SKEMA.md), dan [PKS SPAB](docs/PKS-SPAB.md). Data operasional dan laporan tidak disertakan dalam clone baru; baca petunjuk backup sebelum menarik commit cleanup ke workspace lama.
 
 Catatan untuk petunjuk di atas: hari absensi sekarang diselesaikan secara dinamis dari sesi resmi melalui `events.js` dan `reportingDays.js`; tanggal lama khusus Tahap 3 berada di `eventContext.js`. Konfigurasi deployment saat ini memakai Vercel Services dalam `vercel.json`, dengan entrypoint server `server/src/app.js`.

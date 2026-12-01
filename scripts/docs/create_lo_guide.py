@@ -5,7 +5,7 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.utils import ImageReader
 
-root = Path.cwd()
+root = Path(__file__).resolve().parents[2]
 out = root / 'output/pdf/Panduan-LO-Absensi-Pelaporan-50-Persen.pdf'
 out.parent.mkdir(parents=True, exist_ok=True)
 styles = getSampleStyleSheet()
