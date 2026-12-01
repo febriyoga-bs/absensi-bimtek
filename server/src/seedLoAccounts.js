@@ -25,7 +25,13 @@ if (!password || password.length < 8) {
 }
 
 const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-const csvPath = path.join(__dirname, '../../data/lo-pendamping-panitia.csv');
+// Explicit external input is supported; keep the existing local default.
+const csvPath = arg('input') ? path.resolve(arg('input')) : path.join(__dirname, '../../data/lo-pendamping-panitia.csv');
+if (!fs.existsSync(csvPath)) {
+  console.error('CSV LO tidak ditemukan. Siapkan data lokal atau gunakan --input <path-csv>; path relatif dihitung dari direktori kerja server saat memakai npm --prefix server.');
+  await pool.end();
+  process.exit(1);
+}
 const { people } = parsePeople(fs.readFileSync(csvPath, 'utf8'));
 const list = people.filter((p) => norm(p.venue) === norm(venueName));
 if (!list.length) {

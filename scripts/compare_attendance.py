@@ -1,7 +1,14 @@
 import json,pathlib,re,unicodedata,collections
-base=pathlib.Path(__file__).parent
-book=json.loads((base/'attendance-list-1819.local.json').read_text(encoding='utf8'))
-web=json.loads((base/'attendance-web-snapshot.local.json').read_text(encoding='utf8'))
+import argparse
+parser=argparse.ArgumentParser(description='Compare an exported attendance workbook JSON with an offline web snapshot; never connects to a database.')
+parser.add_argument('--book',type=pathlib.Path,required=True)
+parser.add_argument('--snapshot',type=pathlib.Path,required=True)
+parser.add_argument('--output-dir',type=pathlib.Path,required=True)
+args=parser.parse_args()
+base=args.output_dir
+base.mkdir(parents=True,exist_ok=True)
+book=json.loads(args.book.read_text(encoding='utf8'))
+web=json.loads(args.snapshot.read_text(encoding='utf8'))
 def norm(v): return ''.join(c for c in unicodedata.normalize('NFKD',str(v or '')).lower() if c.isalnum())
 excel=[]
 for sheet,rows in book.items():
@@ -48,12 +55,12 @@ for role in ('LO','Bendahara','Pengawas','Fasilitator','Koordinator'):
 def serial(x):return sorted(x) if isinstance(x,set) else str(x)
 result=dict(counts=counts,only_excel=only_excel,only_web=only_web,differences=different)
 (base/'attendance-comparison.local.json').write_text(json.dumps(result,ensure_ascii=False,indent=2,default=serial),encoding='utf8')
-print(json.dumps(dict(counts=counts,changed_fields=dict(collections.Counter(f for p in different for f in p['fields'])),only_excel_examples=only_excel[:8],only_web_examples=only_web[:8]),ensure_ascii=False,default=serial))
+print(json.dumps(dict(counts=counts,changed_fields=dict(collections.Counter(f for p in different for f in p['fields']))),ensure_ascii=False,default=serial))
 def esc(v):return str(v or '—').replace('|','/').replace('\n',' ')
 lines=['# Perbandingan daftar hadir dan web Tahap 4','',
- 'Sumber: Daftar_Hadir_Bimtek_Pelaporan_4_18-19_November_2026 (1).xlsx. Dibandingkan dengan snapshot database '+web['at']+'. Tidak ada data diubah.',
+ 'Sumber: '+args.book.name+'. Dibandingkan dengan snapshot '+str(web.get('at','tidak diketahui'))+'. Tidak ada data diubah.',
  '', 'Nama dibandingkan tanpa perbedaan kapital, spasi, dan tanda baca; bendahara dicocokkan dengan NPSN. Koordinator dibandingkan dengan pemetaan, bukan profil absensi.',
- '', '**Penting:** 50 Pengawas Tambahan di Excel bernama dummy “Pengganti Pengawas 1–50”. Petunjuk file meminta nama asli diisi sebelum dicetak. Jangan langsung mengimpor dummy sebagai identitas peserta.',
+ '', '**Penting:** Periksa nama dummy dan perwakilan sebelum menyimpulkan perbedaan sebagai kesalahan data.',
  '', '| Jenis | Baris Excel | Identitas unik Excel per venue | Identitas unik web per venue | Hanya Excel | Hanya web |', '|---|---:|---:|---:|---:|---:|']
 for r in counts:lines.append('| '+' | '.join(str(r[k]) for k in ['role','excel_rows','excel_unique','web_unique','only_excel','only_web'])+' |')
 lines+=['','## Perbedaan ruangan','','| Jenis | Nama | Venue | Excel | Web |','|---|---|---|---|---|']
@@ -61,4 +68,4 @@ for r in different:lines.append('| '+' | '.join(esc(v) for v in [r['excel']['rol
 for title,rows in [('Hanya di Excel',only_excel),('Hanya di web',only_web)]:
  lines+=['','## '+title,'','| Jenis | Nama | Venue | Instansi / Sekolah |','|---|---|---|---|']
  for r in rows:lines.append('| '+' | '.join(esc(r.get(k)) for k in ['role','name','venue','institution'])+' |')
-out=base.parent/'output'/'perbandingan-daftar-hadir-18-19-nov.md';out.parent.mkdir(exist_ok=True);out.write_text('\n'.join(lines)+'\n',encoding='utf8')
+out=base/'attendance-comparison.md';out.parent.mkdir(exist_ok=True);out.write_text('\n'.join(lines)+'\n',encoding='utf8')
