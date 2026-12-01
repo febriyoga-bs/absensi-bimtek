@@ -41,3 +41,19 @@ test('loader retries when the first export pages have different versions', async
   assert.equal(requests, 4);
   assert.equal(data.schools.length, 2);
 });
+
+test('loader explains the upstream login page instead of throwing a JSON syntax error', async () => {
+  let requests = 0;
+  await assert.rejects(loadRevitProgressJson({ read: async () => {
+    requests++;
+    return '<!DOCTYPE html><html><h1>Masuk ke SPAB</h1><a href="/spab/login">Masuk</a></html>';
+  } }), error => error.status === 502 && /halaman login SPAB/.test(error.message));
+  assert.equal(requests, 1);
+});
+
+test('loader rejects HTML, malformed JSON, and null with an upstream error', async () => {
+  for (const body of ['<html>Maintenance</html>', '{broken', 'null']) {
+    await assert.rejects(loadRevitProgressJson({ read: async () => body }),
+      error => error.status === 502);
+  }
+});

@@ -58,8 +58,17 @@ export async function loadRevitProgressJson({ read = readRevitHtml } = {}) {
     const url = new URL(progressExportUrl);
     const fetchPage = async page => {
       url.searchParams.set('page', String(page));
-      const data = JSON.parse(await read(url.toString()));
-      if (!Array.isArray(data.schools) || !Number.isSafeInteger(data.last_page) ||
+      const body = await read(url.toString());
+      if (/^\s*</.test(body)) {
+        const loginPage = /\/spab\/(?:sso\/)?login\b|Masuk ke SPAB|Login sebagai Sekolah/i.test(body);
+        throw new HttpError(502, loginPage
+          ? 'Ekspor data Revit mengarah ke halaman login SPAB. Ringkasan sumber mungkin tetap tersedia, tetapi akses ekspor perlu dipulihkan oleh pengelola Revit.'
+          : 'Revit mengembalikan halaman HTML, bukan data JSON progres. Format atau akses ekspor sumber berubah.');
+      }
+      let data;
+      try { data = JSON.parse(body); }
+      catch { throw new HttpError(502, 'Respons ekspor Revit bukan JSON yang valid. Coba lagi sebentar.'); }
+      if (!data || !Array.isArray(data.schools) || !Number.isSafeInteger(data.last_page) ||
           data.last_page < 1 || data.last_page > 20) throw new HttpError(502, 'Format export JSON Revit tidak valid.');
       return data;
     };
