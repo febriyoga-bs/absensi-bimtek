@@ -5,10 +5,11 @@ import { HttpError } from './util.js';
 import { reportingDates, reportingDays } from './reportingDays.js';
 import { importProgressCsv, progressStatusSql, currentProgressSql, periodStatusSql } from './progressImport.js';
 import { currentEvent, eventId } from './eventContext.js';
-import { createAsyncCache } from './asyncCache.js';
+import { createSharedCache } from './sharedCache.js';
 
 // Assignment metadata is shared, while contacts and each user's permissions remain fresh.
-const rosterCache = createAsyncCache({ ttl: 15000, maxEntries: 8 });
+const rosterCache = createSharedCache({ namespace:'reporting-roster', ttl:15000, maxEntries:8,
+  revision:async()=>(await q('SELECT revision FROM public.event_cache_versions WHERE event_id=$1',[eventId()])).rows[0]?.revision || 0 });
 export const invalidateReportingRoster = () => rosterCache.clear();
 
 // Arsip statis dari Pantau Pelaporan LO · Bimtek K3.html. Hanya data yang dipakai dasbor.

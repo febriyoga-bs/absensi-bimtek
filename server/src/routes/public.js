@@ -12,7 +12,7 @@ import { getVenueAttendance, getVenueAttendanceDetails } from '../venueAttendanc
 import { getArrivalRecap } from '../arrivalRecap.js';
 import { getVerval } from '../verval.js';
 import { publicReadLimiter, vervalLimiter, schoolDetailLimiter } from '../security.js';
-import { createAsyncCache } from '../asyncCache.js';
+import { createSharedCache } from '../sharedCache.js';
 import { currentEvent, eventId } from '../eventContext.js';
 import { getLoProfile as resolveLoProfile } from '../loProfile.js';
 
@@ -20,7 +20,7 @@ const r = Router();
 const ROLES = ['peserta', 'panitia'];
 const PUBLIC_SELF_CHECK_IN_ENABLED = false;
 const publicAttendanceGroups = ['bendahara','pengawas','fasil','lo'];
-const publicCache = createAsyncCache();
+const publicCache = createSharedCache({namespace:'public-dashboard',ttl:10000});
 r.use('/dashboard', publicReadLimiter);
 r.use('/info', publicReadLimiter);
 r.use('/verval', vervalLimiter);
