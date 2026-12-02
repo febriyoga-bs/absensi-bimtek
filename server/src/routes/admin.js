@@ -29,6 +29,7 @@ import { changeLoPassword } from '../loPassword.js';
 import { eventVenueScope } from '../eventVenues.js';
 import { attendanceExportLoCtes } from '../attendanceExport.js';
 import { attendanceRankingSql } from '../attendanceRankingSql.js';
+import { ownAssignmentSql } from '../ownAssignmentSql.js';
 
 const r = Router();
 
@@ -135,9 +136,7 @@ r.get('/assignments', ah(async (_req, res) => {
 r.get('/assignments/mine', ah(async (req, res) => {
   if (req.user.role !== 'lo') throw new HttpError(403, 'Daftar ini hanya untuk akun LO.');
   const { rows: [roster] } = await q(
-    `SELECT data - 'participants' - 'attendance_assignments' - 'organizations' AS data FROM assignment_roster
-     JOIN lo_accounts l ON l.id=$1 AND l.active AND l.venue_id=$2
-     WHERE assignment_roster.id=1`, [req.user.lo, req.user.venue]);
+    ownAssignmentSql, [req.user.lo, req.user.venue]);
   const own = roster?.data.lo.find((lo) => lo.account_id === req.user.lo && lo.venue_id === req.user.venue);
   if (!own) return res.json(null);
   const belongsToLo = (row) => row.venue === own.venue && row.lo === own.name;

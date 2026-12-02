@@ -32,7 +32,8 @@ export const onPendingChange = (fn) => { listeners.add(fn); return () => listene
 const inFlightReads = new Map();
 
 export async function api(path, opts = {}) {
-  const reading = (opts.method || 'GET').toUpperCase() === 'GET';
+  // A caller-owned cancellation signal must never cancel another caller's read.
+  const reading = (opts.method || 'GET').toUpperCase() === 'GET' && !opts.signal;
   const key = reading ? JSON.stringify([eventPath(path), !!opts.admin, opts.admin ? adminToken.get() : null]) : null;
   if (reading && inFlightReads.has(key)) return inFlightReads.get(key);
   setPending(1);
@@ -44,13 +45,14 @@ export async function api(path, opts = {}) {
   return pending;
 }
 
-async function request(path, { method = 'GET', body, admin = false } = {}) {
+async function request(path, { method = 'GET', body, admin = false, signal } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (admin) headers.Authorization = `Bearer ${adminToken.get()}`;
   let res;
   try {
-    res = await fetch(`/api${eventPath(path)}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
-  } catch {
+    res = await fetch(`/api${eventPath(path)}`, { method, headers, signal, body: body ? JSON.stringify(body) : undefined });
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
     throw new ApiError(0, { error: 'Tidak dapat terhubung ke server. Periksa koneksi internet.' });
   }
   const data = await res.json().catch(() => ({}));

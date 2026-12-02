@@ -164,6 +164,7 @@ export default function Scan() {
 
   useEffect(() => {
     if (tab === 'qr') return;
+    const controller = new AbortController();
     let current = true;
     setLoading(true);
     setListError('');
@@ -171,12 +172,12 @@ export default function Scan() {
       lo_id: organizationTab ? '' : filterLo, position: tab === 'sekolah' ? filterPosition : '', attendance: filterAttendance, facilitator: tab === 'sekolah' ? filterFacilitator : '', sort: organizationTab && sort === 'lo' ? 'name' : sort, direction });
     if (testSessionId) params.set('session_id', testSessionId);
     const timer = setTimeout(() => {
-      api(`/admin/scan/participants?${params}`, { admin: true })
+      api(`/admin/scan/participants?${params}`, { admin: true, signal: controller.signal })
         .then((response) => { if (current) setList(response); })
         .catch((error) => { if (current) setListError(error.message); })
         .finally(() => { if (current) setLoading(false); });
-    }, search.trim() ? 220 : 0);
-    return () => { current = false; clearTimeout(timer); };
+    }, search.trim() ? 350 : 0);
+    return () => { current = false; clearTimeout(timer); controller.abort(); };
   }, [tab, search, page, filterVenue, filterArrival, filterLo, filterPosition, filterFacilitator, filterAttendance, sort, direction, lo, revision, testSessionId]);
 
   function changeTab(next) {
