@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { currentEvent, searchPathSql } from './eventContext.js';
 import { scopedConnection } from './scopedConnection.js';
 import { eventSql, unifiedStorage, setUnifiedStorage } from './unifiedStorage.js';
+import { recordQuery } from './performance.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverless = !!process.env.VERCEL;
@@ -57,7 +58,9 @@ export const q = async (text, params) => {
   let releaseError;
   try {
     await client.query(`BEGIN; ${searchPathSql()}`);
+    const started = performance.now();
     const result = await client.query(eventSql(text), params);
+    recordQuery(performance.now() - started, result.rows);
     await client.query('COMMIT');
     return result;
   } catch (error) {

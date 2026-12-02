@@ -5,6 +5,7 @@ import adminRoutes, { loginHandler, loginLimiter } from './routes/admin.js';
 import { requestLimiter, securityHeaders } from './security.js';
 import { eventRoutes, selectEvent, invalidateEventMetadata } from './events.js';
 import { publicPksRoutes } from './pks.js';
+import { performanceMiddleware } from './performance.js';
 
 /**
  * Aplikasi Express tanpa listen().
@@ -16,6 +17,7 @@ const app = express();
 
 app.set('trust proxy', 1); // Vercel / Nginx mengirim X-Forwarded-For
 app.disable('x-powered-by');
+app.use('/api', performanceMiddleware);
 app.use(securityHeaders);
 app.use('/api', requestLimiter);
 app.use(express.json({ limit: '3mb' }));
