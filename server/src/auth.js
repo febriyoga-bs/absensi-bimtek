@@ -117,7 +117,7 @@ export function signChallenge(personId, sessionId, nonce, loAccount) {
 export function verifyChallenge(token) {
   try {
     const p = jwt.verify(String(token || ''), SECRET(), { algorithms: ['HS256'] });
-    return p.adm || (p.event ?? 3) !== eventId() ? null : p;
+    return p.adm || (p.kind && p.kind!=='attendance_challenge') || (p.event ?? 3) !== eventId() ? null : p;
   } catch {
     return null;
   }

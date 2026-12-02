@@ -2,6 +2,7 @@ import { loRepresentationLabel } from '../components/LoRepresentation.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
+import { prepareAttendancePhoto } from '../lib/photoUpload.js';
 import { startGeoWatch } from '../lib/geo.js';
 import { getDeviceId } from '../lib/device.js';
 import { formatRoom } from '../lib/room.js';
@@ -287,10 +288,10 @@ export function CaptureStep({ role, info, ch, onDone, onRestart, selfLo = false 
     setBusy(true);
     setError(null);
     try {
-      if (!submission.current) submission.current={key:crypto.randomUUID(),body:{
+      if (!submission.current) submission.current={key:crypto.randomUUID(),body:await prepareAttendancePhoto({
         token:ch.token,photo,samples:captureSamples,deviceId:getDeviceId(),clientTime:new Date().toISOString(),
         meta:{cameraLabel:camLabel,webdriver:navigator.webdriver===true},
-      }};
+      },selfLo?'/lo/photo-upload':'/photo-upload',selfLo)};
       const r = await api(selfLo ? '/lo/attendance' : '/attendance', {
         method: 'POST',
         admin: selfLo,

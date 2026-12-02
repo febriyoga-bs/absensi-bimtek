@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import crypto from 'crypto';
-import { savePhoto, deletePhoto, readPhoto } from '../storage.js';
+import { savePhoto, deletePhoto, readPhoto, issuePhotoUpload, verifyPhotoUpload, consumePhotoUpload } from '../storage.js';
 import { q, getSettings } from '../db.js';
 import { ah, HttpError, haversine, clientIp } from '../util.js';
 import { requireAdmin, requireLo, signChallenge, verifyChallenge } from '../auth.js';
@@ -19,7 +19,7 @@ import { receiptContext, readReceipt, commitAttendanceReceipt } from '../attenda
 
 const r = Router();
 const ROLES = ['peserta', 'panitia'];
-const PUBLIC_SELF_CHECK_IN_ENABLED = false;
+const PUBLIC_SELF_CHECK_IN_ENABLED = process.env.PUBLIC_SELF_CHECK_IN_ENABLED==='true';
 const publicAttendanceGroups = ['bendahara','pengawas','fasil','lo'];
 const publicCache = createSharedCache({namespace:'public-dashboard',ttl:10000});
 r.use('/dashboard', publicReadLimiter);
@@ -104,7 +104,7 @@ r.get('/dashboard/:section', ah(async (req, res) => {
 }));
 
 if (!PUBLIC_SELF_CHECK_IN_ENABLED) {
-  r.post(['/npsn', '/challenge', '/precheck', '/attendance', '/riwayat'], (_req, res) =>
+  r.post(['/npsn', '/challenge', '/precheck', '/attendance', '/riwayat','/photo-upload'], (_req, res) =>
     res.status(403).json({ error: 'Pencatatan kehadiran peserta dilakukan oleh LO di venue kegiatan.' }));
 }
 
@@ -380,9 +380,20 @@ const precheck = ah(async (req, res) => {
 r.post('/precheck', precheck);
 r.post('/lo/precheck', requireAdmin, requireLo, precheck);
 
+const photoUpload = ah(async(req,res)=>{
+  const ch=attendanceChallenge(req,req.body?.token);
+  const person=await challengePerson(req,ch);
+  const {rows:[session]}=await q(`SELECT * FROM sessions WHERE id=$1 AND now() BETWEEN starts_at AND ends_at
+    AND role IN ($2,'semua') AND (NOT is_test OR $3::boolean)`,[ch.s,person?.role,ch.lo!=null]);
+  if (!person || !session || !(await allowedVenues(person,session)).length) throw new HttpError(403,'Sesi foto tidak tersedia.');
+  res.json(await issuePhotoUpload({personId:person.id,sessionId:session.id,actor:`self:${person.id}:${ch.lo ?? 'public'}`,bytes:req.body?.bytes}));
+});
+r.post('/photo-upload',ipLimiter,photoUpload);
+r.post('/lo/photo-upload',ipLimiter,requireAdmin,requireLo,photoUpload);
+
 // Langkah 2: kirim foto realtime + sampel GPS
 const recordAttendance = ah(async (req, res) => {
-  const { token, photo, samples: rawSamples, deviceId, clientTime, meta } = req.body || {};
+  const { token, photo, upload_token, samples: rawSamples, deviceId, clientTime, meta } = req.body || {};
   const ch = attendanceChallenge(req, token);
 
   const settings = await getSettings();
@@ -411,9 +422,11 @@ const recordAttendance = ah(async (req, res) => {
 
   // Validasi foto (harus JPEG dari kamera, ukuran wajar)
   const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(photo || ''));
-  if (!m) throw new HttpError(400, 'Foto tidak valid. Ambil foto langsung dari kamera.');
-  const buf = Buffer.from(m[1], 'base64');
-  if (buf.length < 4_000 || buf.length > 1_500_000 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+  const binding={personId:person.id,sessionId:session.id,actor:`self:${person.id}:${ch.lo ?? 'public'}`};
+  if (upload_token) verifyPhotoUpload(upload_token,binding);
+  if (!m && !upload_token) throw new HttpError(400, 'Foto tidak valid. Ambil foto langsung dari kamera.');
+  const buf = m ? Buffer.from(m[1], 'base64') : null;
+  if (!upload_token && (buf.length < 4_000 || buf.length > 1_500_000 || buf[0] !== 0xff || buf[1] !== 0xd8)) {
     throw new HttpError(400, 'Foto tidak valid. Ambil foto langsung dari kamera.');
   }
 
@@ -465,7 +478,7 @@ const recordAttendance = ah(async (req, res) => {
   const status = score >= 2 ? 'review' : 'valid';
 
   const safeCode = person.code.replace(/[^\w-]+/g, '_');
-  const file = await savePhoto(
+  const file = upload_token ? await consumePhotoUpload(upload_token,binding) : await savePhoto(
     `sesi-${session.id}/venue-${loc.venue.id}/${person.role}-${safeCode}-${person.id}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.jpg`,
     buf
   );
@@ -495,9 +508,9 @@ const recordAttendance = ah(async (req, res) => {
     (row)=>({status,at:row.created_at,distance_m:Math.round(loc.distance),venue:loc.venue.name,
       session:session.name,session_type:session.type,check_in_day:withReportingDay(session).check_in_day,name:person.name})
   );
-  if (write.replayed) { await deletePhoto(file); return res.json(write.response); }
+  if (write.replayed) { if (!upload_token) await deletePhoto(file); return res.json(write.response); }
   if (!write.result.rows[0]) {
-    await deletePhoto(file);
+    if (!upload_token) await deletePhoto(file);
     const { rows: [recorded] } = await q('SELECT status FROM attendance WHERE person_id=$1 AND session_id=$2', [person.id, session.id]);
     if (!recorded) throw new HttpError(400, 'Sesi ini sudah tidak tersedia untuk absensi resmi.');
     throw new HttpError(409, alreadyRecorded(recorded?.status));

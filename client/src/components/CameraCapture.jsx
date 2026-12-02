@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { compressedJpeg } from '../lib/jpegCompression.js';
 
 /**
  * Kamera realtime (getUserMedia). Tidak ada opsi unggah file/galeri —
@@ -84,7 +85,7 @@ const CameraCapture = forwardRef(function CameraCapture({ onReady, facing = 'use
       ctx.fillRect(0, h - boxH, w, boxH);
       ctx.fillStyle = '#fff';
       wrapped.forEach((l, i) => ctx.fillText(l, pad, h - boxH + pad + i * lh, maxW));
-      return c.toDataURL('image/jpeg', 0.75);
+      return compressedJpeg(c);
     },
   }));
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import jsQR from 'jsqr';
 import { api } from '../../api.js';
+import { prepareAttendancePhoto } from '../../lib/photoUpload.js';
 import Icon from '../../components/Icon.jsx';
 import { pksArrivalBadge, fmtDT, sessionTitle } from './shared.js';
 import { SkelRows, Spinner } from '../../components/Skeleton.jsx';
@@ -149,8 +150,9 @@ export default function Scan() {
     let r;
     try {
       const signature=JSON.stringify(body);
-      if (submissionRef.current?.signature!==signature) submissionRef.current={signature,key:crypto.randomUUID()};
-      const d = await api('/admin/scan', { method: 'POST', admin: true, body, idempotencyKey:submissionRef.current.key });
+      if (submissionRef.current?.signature!==signature) submissionRef.current={signature,key:crypto.randomUUID(),
+        body:await prepareAttendancePhoto(body,'/admin/scan/photo-upload',true)};
+      const d = await api('/admin/scan', { method: 'POST', admin: true, body:submissionRef.current.body, idempotencyKey:submissionRef.current.key });
       r = { kind: d.status === 'berhalangan' ? 'unavailable' : 'ok', person: d.person, session: d.session, at: d.at };
     } catch (e) {
       const d = e.data || {};
