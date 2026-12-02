@@ -7,7 +7,7 @@ import { ah, HttpError, clientIp } from '../util.js';
 import {
   requireAdmin, requireLo, requireSuper, signAdmin, checkAdminPassword, hashPassword, verifyPassword,
 } from '../auth.js';
-import { deletePhoto, photoUrl, savePhoto, readPhoto } from '../storage.js';
+import { deletePhoto, photoUrl, savePhoto, readPhoto, issuePhotoUpload, verifyPhotoUpload, consumePhotoUpload } from '../storage.js';
 import { parsePeople, EXTRA_FIELDS } from '../peopleImport.js';
 import { applyParticipantPlan, getParticipantPlan } from '../participantSync.js';
 import { getVenueAttendance, getVenueAttendanceDetails } from '../venueAttendance.js';
@@ -29,6 +29,9 @@ import { changeLoPassword } from '../loPassword.js';
 import { eventVenueScope } from '../eventVenues.js';
 import { attendanceExportLoCtes } from '../attendanceExport.js';
 import { attendanceRankingSql } from '../attendanceRankingSql.js';
+import { ownAssignmentSql } from '../ownAssignmentSql.js';
+import { relationalRosterEnabled, projectedMappingsSql, projectedSchoolsSql } from '../rosterProjection.js';
+import { receiptContext, readReceipt, commitAttendanceReceipt } from '../attendanceReceipt.js';
 
 const r = Router();
 
@@ -135,9 +138,7 @@ r.get('/assignments', ah(async (_req, res) => {
 r.get('/assignments/mine', ah(async (req, res) => {
   if (req.user.role !== 'lo') throw new HttpError(403, 'Daftar ini hanya untuk akun LO.');
   const { rows: [roster] } = await q(
-    `SELECT data - 'participants' - 'attendance_assignments' - 'organizations' AS data FROM assignment_roster
-     JOIN lo_accounts l ON l.id=$1 AND l.active AND l.venue_id=$2
-     WHERE assignment_roster.id=1`, [req.user.lo, req.user.venue]);
+    ownAssignmentSql, [req.user.lo, req.user.venue]);
   const own = roster?.data.lo.find((lo) => lo.account_id === req.user.lo && lo.venue_id === req.user.venue);
   if (!own) return res.json(null);
   const belongsToLo = (row) => row.venue === own.venue && row.lo === own.name;
@@ -713,7 +714,7 @@ r.get('/scan/participants', ah(async (req, res) => {
         AND ($2::int IS NULL OR p.venue_id=$2)
         AND ($10::int IS NULL OR p.venue_id=(SELECT venue_id FROM active_owners WHERE id=$10))
     ), mappings AS MATERIALIZED (
-      SELECT l.id AS account_id,l.name AS lo_name,m.venue_id,lower(m.code) AS code,
+      ${relationalRosterEnabled() ? projectedMappingsSql : `SELECT l.id AS account_id,l.name AS lo_name,m.venue_id,lower(m.code) AS code,
         lower(trim(m.position)) AS position,${nameKeySql('m.name')} AS name_key,
         string_to_array(replace(m.npsn,' ',''),';') AS school_ids
       FROM assignment_roster roster
@@ -722,16 +723,16 @@ r.get('/scan/participants', ah(async (req, res) => {
       CROSS JOIN LATERAL jsonb_to_recordset(entries.value)
         AS m(code text,name text,position text,npsn text,venue_id int)
       WHERE roster.id=1 AND m.venue_id=l.venue_id
-        AND m.venue_id IN (SELECT venue_id FROM candidate_people)
+        AND m.venue_id IN (SELECT venue_id FROM candidate_people)`}
     ), ${scanAssignmentSql(eventId())}, assignments AS MATERIALIZED (
       SELECT id,jsonb_agg(lo_name ORDER BY lo_name) AS assigned_los,
         bool_or(account_id=$5::int) AS owned FROM assigned_people GROUP BY id
     ), school_facilitators AS MATERIALIZED (
-      SELECT school.npsn,school.name,school.venue,school.facilitator
+      ${relationalRosterEnabled() ? projectedSchoolsSql : `SELECT school.npsn,school.name,school.venue,school.facilitator
       FROM assignment_roster roster
       CROSS JOIN LATERAL jsonb_to_recordset(roster.data->'schools')
         AS school(npsn text,name text,venue text,facilitator text)
-      WHERE roster.id=1
+      WHERE roster.id=1`}
     ), confirmed_arrivals AS MATERIALIZED (
       SELECT DISTINCT recap.venue_id, ${nameKeySql('detail.name')} AS name_key,
         ${nameKeySql('detail.institution')} AS institution_key
@@ -854,6 +855,17 @@ r.get('/scan/participants', ah(async (req, res) => {
  * Body: { qr } (isi QR: link /qr/<token> atau token saja) atau { code } (ketik manual),
  * Absensi LO selalu tercatat di venue penugasannya.
  */
+r.post('/scan/photo-upload',requireLo,ah(async(req,res)=>{
+  const sessionId=Number(req.body?.session_id);
+  if (!Number.isSafeInteger(sessionId) || sessionId<1) throw new HttpError(400,'Pilih sesi foto yang aktif.');
+  const {rows:[person]}=await q(`SELECT p.id FROM people p JOIN sessions s ON s.id=$4
+    WHERE lower(p.code)=lower($1) AND p.archived_at IS NULL AND ${canCheckInForLo('$2','$3')}
+      AND s.role IN (p.role,'semua') AND now() BETWEEN s.starts_at AND s.ends_at AND ${sessionApplies('$3::int')}`,
+    [String(req.body?.code || ''),req.user.lo,req.user.venue,sessionId]);
+  if (!person) throw new HttpError(403,'Peserta atau sesi di luar penugasan Anda.');
+  res.json(await issuePhotoUpload({personId:person.id,sessionId,actor:`manual:${req.user.lo}:${req.user.venue}`,bytes:req.body?.bytes}));
+}));
+
 r.post('/scan', requireLo, ah(async (req, res) => {
   const raw = String(req.body?.qr || '').trim();
   const code = String(req.body?.code || '').trim();
@@ -873,6 +885,9 @@ r.post('/scan', requireLo, ah(async (req, res) => {
   const { rows: [acc] } = await q('SELECT name, active FROM lo_accounts WHERE id=$1', [req.user.lo]);
   if (!acc?.active) throw new HttpError(401, 'Akun LO tidak aktif. Silakan login ulang.');
   const scannedBy = `LO ${acc.name}`;
+  const receipt=receiptContext(req,`manual:${req.user.lo}:${req.user.venue}`);
+  const replay=await readReceipt(receipt);
+  if (replay) return res.json(replay);
   const venueId = req.user.venue;
   const brief = {
     name: person.name, code: person.code, role: person.role, position: person.position,
@@ -894,6 +909,8 @@ r.post('/scan', requireLo, ah(async (req, res) => {
   const status = unavailable ? 'berhalangan' : 'valid';
   let note = null;
   let photo = null;
+  const uploaded=req.body?.upload_token;
+  const binding={personId:person.id,sessionId:session.id,actor:`manual:${req.user.lo}:${req.user.venue}`};
   if (unavailable) {
     note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
     if (!note || note.length > 1000) throw new HttpError(400, 'Alasan berhalangan hadir wajib diisi, maksimal 1.000 karakter.', { person: brief });
@@ -903,7 +920,8 @@ r.post('/scan', requireLo, ah(async (req, res) => {
     if (!note || note.length > 1000) throw new HttpError(400, 'Catatan wajib diisi, maksimal 1.000 karakter.', { person: brief });
     const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.photo || ''));
     photo = m && Buffer.from(m[1], 'base64');
-    if (!photo || photo.length < 4_000 || photo.length > 1_500_000 || photo[0] !== 0xff || photo[1] !== 0xd8) {
+    if (uploaded) verifyPhotoUpload(uploaded,binding);
+    if (!uploaded && (!photo || photo.length < 4_000 || photo.length > 1_500_000 || photo[0] !== 0xff || photo[1] !== 0xd8)) {
       throw new HttpError(400, 'Foto peserta wajib diambil dari kamera.', { person: brief });
     }
   }
@@ -920,16 +938,17 @@ r.post('/scan', requireLo, ah(async (req, res) => {
   };
   const existing = await findExisting();
   if (existing && (unavailable || !['berhalangan','ditolak'].includes(existing.status) || existing.venue_id !== venueId
-    || (existing.status === 'ditolak' && (method !== 'manual' || !photo)))) {
+    || (existing.status === 'ditolak' && (method !== 'manual' || (!photo && !uploaded))))) {
     return duplicate(existing);
   }
 
   let photoPath = null;
-  if (photo) {
+  if (uploaded && method==='manual' && !unavailable) photoPath=await consumePhotoUpload(uploaded,binding);
+  else if (photo) {
     photoPath = await savePhoto(
       `sesi-${session.id}/venue-${venueId || 0}/lo-${person.code.replace(/[^\w-]+/g, '_')}-${person.id}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.jpg`, photo);
   }
-  const { rows: [ins] } = await q(
+  const write = await commitAttendanceReceipt(receipt,
     `INSERT INTO attendance (person_id, session_id, venue_id, status, flags, method, scanned_by, ip, user_agent, photo_path, participant_note)
      SELECT $1,s.id,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM sessions s
      WHERE s.id=$2 AND s.is_test=$13::boolean AND now() BETWEEN s.starts_at AND s.ends_at AND ${sessionApplies('$3::int')}
@@ -946,18 +965,20 @@ r.post('/scan', requireLo, ah(async (req, res) => {
      WHERE (attendance.status='berhalangan' OR (attendance.status='ditolak' AND EXCLUDED.method='manual' AND EXCLUDED.photo_path IS NOT NULL))
        AND EXCLUDED.status='valid'
        AND attendance.venue_id IS NOT DISTINCT FROM EXCLUDED.venue_id
-     RETURNING created_at`,
+     RETURNING id,created_at`,
     [person.id, session.id, venueId, status,
       JSON.stringify(unavailable ? [] : [{ code: 'qr_lo', detail: `${method === 'qr' ? 'Dipindai' : 'Diabsenkan'} oleh ${scannedBy}` }]),
-      method, scannedBy, clientIp(req), String(req.get('user-agent') || '').slice(0, 300), photoPath, note, req.user.lo, session.is_test]
+      method, scannedBy, clientIp(req), String(req.get('user-agent') || '').slice(0, 300), photoPath, note, req.user.lo, session.is_test],
+    (row)=>({ok:true,person:brief,session,status,at:row.created_at})
   );
-  if (!ins) {
-    await deletePhoto(photoPath);
+  if (write.replayed) { if (!uploaded) await deletePhoto(photoPath); return res.json(write.response); }
+  if (!write.result.rows[0]) {
+    if (!uploaded) await deletePhoto(photoPath);
     const recorded = await findExisting();
     if (recorded) return duplicate(recorded);
     throw new HttpError(400, 'Sesi atau penugasan peserta berubah. Muat ulang daftar peserta.', { person: brief });
   }
-  res.json({ ok: true, person: brief, session, status, at: ins.created_at });
+  res.json(write.response);
 }));
 
 /* ---------- LO: cari sekolah lalu absenkan pesertanya ---------- */

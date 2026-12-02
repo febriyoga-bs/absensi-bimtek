@@ -1,6 +1,6 @@
 import rateLimit from 'express-rate-limit';
 
-export const requestLimiter = rateLimit({ windowMs: 60_000, limit: 3000,
+export const requestLimiter = rateLimit({ windowMs: 60_000, limit: finiteInteger(process.env.VENUE_NAT_RATE_LIMIT,3000,100,100000),
   standardHeaders: true, legacyHeaders: false,
   message: { error: 'Terlalu banyak permintaan dari jaringan ini. Tunggu sebentar, lalu coba lagi.' },
 });

@@ -5,6 +5,7 @@ import adminRoutes, { loginHandler, loginLimiter } from './routes/admin.js';
 import { requestLimiter, securityHeaders } from './security.js';
 import { eventRoutes, selectEvent, invalidateEventMetadata } from './events.js';
 import { publicPksRoutes } from './pks.js';
+import { performanceMiddleware } from './performance.js';
 
 /**
  * Aplikasi Express tanpa listen().
@@ -16,6 +17,7 @@ const app = express();
 
 app.set('trust proxy', 1); // Vercel / Nginx mengirim X-Forwarded-For
 app.disable('x-powered-by');
+app.use('/api', performanceMiddleware);
 app.use(securityHeaders);
 app.use('/api', requestLimiter);
 app.use(express.json({ limit: '3mb' }));
@@ -27,6 +29,10 @@ app.use((req, res, next) => {
 });
 app.use('/api/events', eventRoutes);
 app.post('/api/admin/login', loginLimiter, loginHandler);
+app.get('/api/scalability',(_req,res)=>{
+  if(process.env.SCALABILITY_STAGING!=='I_CONFIRM_NON_PRODUCTION')return res.status(404).json({error:'Tidak ditemukan'});
+  res.json({kind:'scalability-staging'});
+});
 app.use('/api', selectEvent);
 
 app.use('/api/admin', adminRoutes);
@@ -44,7 +50,7 @@ app.use((err, req, res, next) => {
   // Keep the cause in server logs; never send connection details to the client.
   const message = String(err.message || 'Unknown error')
     .replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL redacted]');
-  console.error('Request failed', { method: req.method, path: req.path, code: err.code || err.name, message });
+  console.error('Request failed', { request_id:res.getHeader('X-Request-Id'),method: req.method, route:req.route?.path || 'unmatched', code: err.code || err.name, message });
   if (req.path === '/api/admin/export' && (err.code === '57014' || err.message === 'Query read timeout')) {
     return res.status(504).json({ error: 'Pengambilan data ekspor melewati batas waktu. Coba unduh per venue atau ulangi beberapa saat lagi.' });
   }

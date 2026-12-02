@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import jsQR from 'jsqr';
 import { api } from '../../api.js';
+import { prepareAttendancePhoto } from '../../lib/photoUpload.js';
 import Icon from '../../components/Icon.jsx';
 import { pksArrivalBadge, fmtDT, sessionTitle } from './shared.js';
 import { SkelRows, Spinner } from '../../components/Skeleton.jsx';
@@ -82,6 +83,7 @@ export default function Scan() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const busyRef = useRef(false);
+  const submissionRef = useRef(null);
   const recentRef = useRef(new Map()); // isi QR → waktu terakhir dipindai (hindari dobel)
   const [camErr, setCamErr] = useState(null);
   const [running, setRunning] = useState(true);
@@ -147,7 +149,10 @@ export default function Scan() {
     busyRef.current = true;
     let r;
     try {
-      const d = await api('/admin/scan', { method: 'POST', admin: true, body });
+      const signature=JSON.stringify([selectedEvent()?.id,body]);
+      if (submissionRef.current?.signature!==signature) submissionRef.current={signature,key:crypto.randomUUID(),
+        body:await prepareAttendancePhoto(body,'/admin/scan/photo-upload',true)};
+      const d = await api('/admin/scan', { method: 'POST', admin: true, body:submissionRef.current.body, idempotencyKey:submissionRef.current.key });
       r = { kind: d.status === 'berhalangan' ? 'unavailable' : 'ok', person: d.person, session: d.session, at: d.at };
     } catch (e) {
       const d = e.data || {};
@@ -164,6 +169,7 @@ export default function Scan() {
 
   useEffect(() => {
     if (tab === 'qr') return;
+    const controller = new AbortController();
     let current = true;
     setLoading(true);
     setListError('');
@@ -171,12 +177,12 @@ export default function Scan() {
       lo_id: organizationTab ? '' : filterLo, position: tab === 'sekolah' ? filterPosition : '', attendance: filterAttendance, facilitator: tab === 'sekolah' ? filterFacilitator : '', sort: organizationTab && sort === 'lo' ? 'name' : sort, direction });
     if (testSessionId) params.set('session_id', testSessionId);
     const timer = setTimeout(() => {
-      api(`/admin/scan/participants?${params}`, { admin: true })
+      api(`/admin/scan/participants?${params}`, { admin: true, signal: controller.signal })
         .then((response) => { if (current) setList(response); })
         .catch((error) => { if (current) setListError(error.message); })
         .finally(() => { if (current) setLoading(false); });
-    }, search.trim() ? 220 : 0);
-    return () => { current = false; clearTimeout(timer); };
+    }, search.trim() ? 350 : 0);
+    return () => { current = false; clearTimeout(timer); controller.abort(); };
   }, [tab, search, page, filterVenue, filterArrival, filterLo, filterPosition, filterFacilitator, filterAttendance, sort, direction, lo, revision, testSessionId]);
 
   function changeTab(next) {

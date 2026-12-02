@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { currentEvent, searchPathSql } from './eventContext.js';
 import { scopedConnection } from './scopedConnection.js';
 import { eventSql, unifiedStorage, setUnifiedStorage } from './unifiedStorage.js';
+import { recordQuery, recordPool } from './performance.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverless = !!process.env.VERCEL;
@@ -50,6 +51,7 @@ export async function ensureStorageMode() {
 
 export const q = async (text, params) => {
   await ensureStorageMode();
+  recordPool(rawPool.waitingCount);
   if (rawPool.waitingCount >= 100) {
     const error = new Error('Server database sedang sibuk. Coba lagi sebentar.'); error.status = 503; throw error;
   }
@@ -57,7 +59,9 @@ export const q = async (text, params) => {
   let releaseError;
   try {
     await client.query(`BEGIN; ${searchPathSql()}`);
+    const started = performance.now();
     const result = await client.query(eventSql(text), params);
+    recordQuery(performance.now() - started, result.rows);
     await client.query('COMMIT');
     return result;
   } catch (error) {

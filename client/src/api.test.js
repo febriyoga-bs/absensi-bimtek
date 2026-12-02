@@ -7,6 +7,14 @@ const originalFetch = globalThis.fetch;
 const originalStorage = globalThis.localStorage;
 afterEach(() => { globalThis.fetch = originalFetch; globalThis.localStorage = originalStorage; setSelectedEvent(null); });
 
+test('cancellable reads retain independent request ownership', async () => {
+  const signals = [];
+  globalThis.fetch = async (_url, opts) => { signals.push(opts.signal); return Response.json({ok:true}); };
+  const a = new AbortController(), b = new AbortController();
+  await Promise.all([api('/search',{signal:a.signal}),api('/search',{signal:b.signal})]);
+  assert.deepEqual(signals,[a.signal,b.signal]);
+});
+
 test('simultaneous identical reads issue one fetch, while later reads remain fresh', async () => {
   let calls = 0, done;
   globalThis.fetch = async () => { calls++; await new Promise((resolve) => { done = resolve; }); return Response.json({ ok: true }); };
