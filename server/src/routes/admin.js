@@ -30,6 +30,7 @@ import { eventVenueScope } from '../eventVenues.js';
 import { attendanceExportLoCtes } from '../attendanceExport.js';
 import { attendanceRankingSql } from '../attendanceRankingSql.js';
 import { ownAssignmentSql } from '../ownAssignmentSql.js';
+import { relationalRosterEnabled, projectedMappingsSql, projectedSchoolsSql } from '../rosterProjection.js';
 
 const r = Router();
 
@@ -712,7 +713,7 @@ r.get('/scan/participants', ah(async (req, res) => {
         AND ($2::int IS NULL OR p.venue_id=$2)
         AND ($10::int IS NULL OR p.venue_id=(SELECT venue_id FROM active_owners WHERE id=$10))
     ), mappings AS MATERIALIZED (
-      SELECT l.id AS account_id,l.name AS lo_name,m.venue_id,lower(m.code) AS code,
+      ${relationalRosterEnabled() ? projectedMappingsSql : `SELECT l.id AS account_id,l.name AS lo_name,m.venue_id,lower(m.code) AS code,
         lower(trim(m.position)) AS position,${nameKeySql('m.name')} AS name_key,
         string_to_array(replace(m.npsn,' ',''),';') AS school_ids
       FROM assignment_roster roster
@@ -721,16 +722,16 @@ r.get('/scan/participants', ah(async (req, res) => {
       CROSS JOIN LATERAL jsonb_to_recordset(entries.value)
         AS m(code text,name text,position text,npsn text,venue_id int)
       WHERE roster.id=1 AND m.venue_id=l.venue_id
-        AND m.venue_id IN (SELECT venue_id FROM candidate_people)
+        AND m.venue_id IN (SELECT venue_id FROM candidate_people)`}
     ), ${scanAssignmentSql(eventId())}, assignments AS MATERIALIZED (
       SELECT id,jsonb_agg(lo_name ORDER BY lo_name) AS assigned_los,
         bool_or(account_id=$5::int) AS owned FROM assigned_people GROUP BY id
     ), school_facilitators AS MATERIALIZED (
-      SELECT school.npsn,school.name,school.venue,school.facilitator
+      ${relationalRosterEnabled() ? projectedSchoolsSql : `SELECT school.npsn,school.name,school.venue,school.facilitator
       FROM assignment_roster roster
       CROSS JOIN LATERAL jsonb_to_recordset(roster.data->'schools')
         AS school(npsn text,name text,venue text,facilitator text)
-      WHERE roster.id=1
+      WHERE roster.id=1`}
     ), confirmed_arrivals AS MATERIALIZED (
       SELECT DISTINCT recap.venue_id, ${nameKeySql('detail.name')} AS name_key,
         ${nameKeySql('detail.institution')} AS institution_key
