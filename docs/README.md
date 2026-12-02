@@ -5,6 +5,14 @@
 - [PKS SPAB](PKS-SPAB.md): alur kegiatan dan pemetaan.
 - [Kebijakan file repository](REPOSITORY.md): data lokal, script, dan cleanup.
 
-Dokumen PRD, arsitektur, atau panduan maintenance hasil generasi pribadi belum
-menjadi dokumentasi resmi dalam repo ini. Tambahkan dokumen terkurasi tanpa data
-peserta atau kredensial bila diperlukan. Folder `docs/` tidak diabaikan Git.
+## Skalabilitas
+
+- [Arsitektur](ARCHITECTURE.md) dan [PRD](PRD.md).
+- [Database dan migrasi](DATABASE-GUIDE.md).
+- [Developer](DEVELOPER-GUIDE.md) dan [penerapan](DEPLOYMENT-GUIDE.md).
+- [Pengguna](USER-GUIDE.md).
+- [Pengujian beban](LOAD-TESTING.md) dan [status pengukuran](PERFORMANCE.md).
+- [Penanganan masalah](TROUBLESHOOTING.md) dan [pemulihan](ROLLBACK.md).
+
+Perubahan skalabilitas masih menunggu eksekusi tes, build dan validasi staging.
+Tidak ada data pribadi atau kredensial di dokumen ini.

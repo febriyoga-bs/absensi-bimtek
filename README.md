@@ -4,15 +4,15 @@ Sistem pendampingan sekolah, pemantauan Laporan 50%, kedatangan peserta, dan abs
 
 ## Pemisahan kegiatan BIMTEK
 
-Data yang sudah ada tetap menjadi **Tahap 3**. **Tahap 4** disiapkan kosong dengan status Persiapan. Tab tahap tersedia di dalam bagian dashboard; tidak ada pemilih kegiatan di topbar. Pantau Pelaporan selalu menyediakan Tahap 4, Tahap 3, dan arsip pelaporan Tahap 2.
+Tahap 3, Tahap 4, dan PKS SPAB dipisahkan menurut kegiatan; arsip pelaporan Tahap 2 tetap tersedia. Setelah cutover, satu schema operasional `public` memakai tabel `event_*` dengan `event_id` masing-masing 3, 4, dan 5. Schema sumber lama dipertahankan sebagai cadangan. Status data aktual ditentukan database, bukan diasumsikan kosong dari dokumentasi.
 
-Peserta, kode peserta, venue, akun dan penugasan LO, sesi, absensi, foto baru, pemetaan sekolah, pelaporan, serta rekap kedatangan dipisahkan per kegiatan. Kode peserta dan username yang sama boleh digunakan pada kegiatan berbeda. Pergantian kegiatan oleh LO memerlukan login untuk kegiatan tujuan. Tautan kartu peserta, foto pada ekspor, dan unduhan membawa penanda kegiatan; tautan QR lama dicocokkan kembali dengan kegiatan asalnya.
+Peserta, kode peserta, venue, akun dan penugasan LO, sesi, absensi, foto baru, pemetaan sekolah, pelaporan, serta rekap kedatangan dipisahkan per kegiatan. Kode peserta dan username yang sama boleh digunakan pada kegiatan berbeda. Satu login LO dapat memberikan akses ke beberapa kegiatan sesuai kredensial dan hubungan akun yang diverifikasi; akses baca ringkasan tidak otomatis memberikan kewenangan tulis. Tautan kartu peserta, foto pada ekspor, dan unduhan membawa penanda kegiatan; tautan QR lama dicocokkan kembali dengan kegiatan asalnya.
 
 Admin membuka **Kegiatan BIMTEK** untuk mengaktifkan kegiatan. Aktivasi otomatis mengarsipkan kegiatan aktif sebelumnya. Arsip tetap bisa dilihat dan diunduh; API menolak perubahan data arsip. Admin dapat membuka arsip menjadi Persiapan untuk koreksi tanpa mengganti kegiatan aktif. Pemilihan tab tidak mengaktifkan atau mengarsipkan kegiatan.
 
 Sebelum impor Tahap 4, pilih tab Tahap 4, siapkan venue, lalu impor CSV di Peserta & Panitia. Akun LO, pemetaan pendampingan, dan sesi harus disiapkan sesuai data Tahap 4. Skrip `import-bimtek3` tetap khusus pemetaan Tahap 3 revisi 8; jangan memakainya untuk berkas Tahap 4.
 
-**Migrasi wajib dijalankan sebelum deploy server dan client baru:** `npm run migrate`. Migrasi mempertahankan tabel Tahap 3 di skema `public`, menambahkan daftar kegiatan, dan membuat skema `bimtek_4` tanpa menyalin peserta atau venue Tahap 3. Migrasi dapat dijalankan berulang. Query memakai search_path lokal transaksi agar tetap terisolasi pada Supabase transaction pooler. Jangan memindahkan atau menghapus skema lama secara manual.
+Runtime mendukung penyimpanan lama sebelum cutover dan unified sesudahnya. `npm run migrate` menyiapkan struktur kompatibilitas; penyatuan memakai prosedur backup, verifikasi dan cutover tersendiri di [panduan satu schema](docs/MIGRASI-SATU-SKEMA.md). Migrasi tambahan skalabilitas hanya dijalankan eksplisit melalui [panduan database](docs/DATABASE-GUIDE.md), tidak otomatis saat request. Jangan memindahkan atau menghapus schema lama secara manual.
 
 Hari absensi diambil dari sesi resmi pada kegiatan terpilih; tanggal lama Tahap 3 tetap dipertahankan. Tahap 4 tidak memakai tanggal absensi Tahap 3. Jalankan `npm test` untuk pengujian migrasi dan isolasi dengan PostgreSQL dalam memori, tanpa koneksi ke database produksi.
 
@@ -32,7 +32,11 @@ Pilihan **Classic / Modern** tersedia di bagian atas semua halaman. Classic meng
 6. LO melakukan absensi dirinya sendiri di **Absen Saya**, menggunakan foto kamera dan GPS di venue penugasan.
 7. Admin mengimpor laporan terbaru dan rekap kedatangan, mengelola data kegiatan, serta memeriksa absensi.
 
-**Absensi mandiri peserta/panitia publik dan scan QR untuk pencatatan saat ini dinonaktifkan.** URL `/absen/peserta` dan `/absen/panitia` bukan halaman aktif. Kartu identitas QR dan ekspor tautannya masih tersedia, tetapi peserta cukup menunjukkan nama atau kode kepada LO. Admin utama melihat **Daftar Peserta**; pencatatan kehadiran peserta dilakukan oleh akun LO.
+**Absensi mandiri peserta/panitia publik dan scan QR untuk pencatatan tetap nonaktif secara default.** Route `/absen/peserta` dan `/absen/panitia` dapat dibuka hanya dengan flag frontend dan backend yang sesuai setelah validasi staging. Kartu identitas QR dan ekspor tautannya tetap tersedia. Admin utama melihat **Daftar Peserta**; pada pengaturan default pencatatan peserta dilakukan oleh akun LO.
+
+## Roadmap skalabilitas
+
+Perubahan mencakup instrumentasi, payload LO terlingkup, proyeksi relasional opsional, index tambahan, cache bersama opsional, receipt absensi atomik, upload foto privat langsung, serta skenario staging 100 LO dan 5.000 peserta. Semua fitur tambahan yang memerlukan layanan atau migrasi baru tetap off secara default. Target kapasitas belum dibuktikan. Lihat [dokumentasi lengkap](docs/README.md) dan [status pengukuran serta batas implementasi](docs/PERFORMANCE.md) sebelum aktivasi.
 
 ## Halaman dan hak akses
 
