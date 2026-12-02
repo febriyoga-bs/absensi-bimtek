@@ -45,8 +45,9 @@ export async function api(path, opts = {}) {
   return pending;
 }
 
-async function request(path, { method = 'GET', body, admin = false, signal } = {}) {
+async function request(path, { method = 'GET', body, admin = false, signal, idempotencyKey } = {}) {
   const headers = { 'Content-Type': 'application/json' };
+  if (idempotencyKey) headers['Idempotency-Key']=idempotencyKey;
   if (admin) headers.Authorization = `Bearer ${adminToken.get()}`;
   let res;
   try {

@@ -31,6 +31,7 @@ import { attendanceExportLoCtes } from '../attendanceExport.js';
 import { attendanceRankingSql } from '../attendanceRankingSql.js';
 import { ownAssignmentSql } from '../ownAssignmentSql.js';
 import { relationalRosterEnabled, projectedMappingsSql, projectedSchoolsSql } from '../rosterProjection.js';
+import { receiptContext, readReceipt, commitAttendanceReceipt } from '../attendanceReceipt.js';
 
 const r = Router();
 
@@ -873,6 +874,9 @@ r.post('/scan', requireLo, ah(async (req, res) => {
   const { rows: [acc] } = await q('SELECT name, active FROM lo_accounts WHERE id=$1', [req.user.lo]);
   if (!acc?.active) throw new HttpError(401, 'Akun LO tidak aktif. Silakan login ulang.');
   const scannedBy = `LO ${acc.name}`;
+  const receipt=receiptContext(req,`manual:${req.user.lo}:${req.user.venue}`);
+  const replay=await readReceipt(receipt);
+  if (replay) return res.json(replay);
   const venueId = req.user.venue;
   const brief = {
     name: person.name, code: person.code, role: person.role, position: person.position,
@@ -929,7 +933,7 @@ r.post('/scan', requireLo, ah(async (req, res) => {
     photoPath = await savePhoto(
       `sesi-${session.id}/venue-${venueId || 0}/lo-${person.code.replace(/[^\w-]+/g, '_')}-${person.id}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.jpg`, photo);
   }
-  const { rows: [ins] } = await q(
+  const write = await commitAttendanceReceipt(receipt,
     `INSERT INTO attendance (person_id, session_id, venue_id, status, flags, method, scanned_by, ip, user_agent, photo_path, participant_note)
      SELECT $1,s.id,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM sessions s
      WHERE s.id=$2 AND s.is_test=$13::boolean AND now() BETWEEN s.starts_at AND s.ends_at AND ${sessionApplies('$3::int')}
@@ -946,18 +950,20 @@ r.post('/scan', requireLo, ah(async (req, res) => {
      WHERE (attendance.status='berhalangan' OR (attendance.status='ditolak' AND EXCLUDED.method='manual' AND EXCLUDED.photo_path IS NOT NULL))
        AND EXCLUDED.status='valid'
        AND attendance.venue_id IS NOT DISTINCT FROM EXCLUDED.venue_id
-     RETURNING created_at`,
+     RETURNING id,created_at`,
     [person.id, session.id, venueId, status,
       JSON.stringify(unavailable ? [] : [{ code: 'qr_lo', detail: `${method === 'qr' ? 'Dipindai' : 'Diabsenkan'} oleh ${scannedBy}` }]),
-      method, scannedBy, clientIp(req), String(req.get('user-agent') || '').slice(0, 300), photoPath, note, req.user.lo, session.is_test]
+      method, scannedBy, clientIp(req), String(req.get('user-agent') || '').slice(0, 300), photoPath, note, req.user.lo, session.is_test],
+    (row)=>({ok:true,person:brief,session,status,at:row.created_at})
   );
-  if (!ins) {
+  if (write.replayed) { await deletePhoto(photoPath); return res.json(write.response); }
+  if (!write.result.rows[0]) {
     await deletePhoto(photoPath);
     const recorded = await findExisting();
     if (recorded) return duplicate(recorded);
     throw new HttpError(400, 'Sesi atau penugasan peserta berubah. Muat ulang daftar peserta.', { person: brief });
   }
-  res.json({ ok: true, person: brief, session, status, at: ins.created_at });
+  res.json(write.response);
 }));
 
 /* ---------- LO: cari sekolah lalu absenkan pesertanya ---------- */

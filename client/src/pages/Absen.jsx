@@ -225,6 +225,7 @@ function Signal({ accuracy }) {
 }
 
 export function CaptureStep({ role, info, ch, onDone, onRestart, selfLo = false }) {
+  const submission = useRef(null);
   const camRef = useRef(null);
   const watchRef = useRef(null);
   const checkedOnce = useRef(false);
@@ -277,6 +278,7 @@ export function CaptureStep({ role, info, ch, onDone, onRestart, selfLo = false 
     const img = camRef.current?.capture([...lines, loRepresentationLabel(ch.person.name)].filter(Boolean));
     if (!img) return setError('Kamera belum siap.');
     setCaptureSamples(geo.samples.slice(-15));
+    submission.current=null;
     setPhoto(img);
     setError(null);
   }
@@ -285,14 +287,15 @@ export function CaptureStep({ role, info, ch, onDone, onRestart, selfLo = false 
     setBusy(true);
     setError(null);
     try {
+      if (!submission.current) submission.current={key:crypto.randomUUID(),body:{
+        token:ch.token,photo,samples:captureSamples,deviceId:getDeviceId(),clientTime:new Date().toISOString(),
+        meta:{cameraLabel:camLabel,webdriver:navigator.webdriver===true},
+      }};
       const r = await api(selfLo ? '/lo/attendance' : '/attendance', {
         method: 'POST',
         admin: selfLo,
-        body: {
-          token: ch.token, photo, samples: captureSamples, deviceId: getDeviceId(),
-          clientTime: new Date().toISOString(),
-          meta: { cameraLabel: camLabel, webdriver: navigator.webdriver === true },
-        },
+        idempotencyKey:submission.current.key,
+        body:submission.current.body,
       });
       watchRef.current?.stop();
       onDone(r);

@@ -15,6 +15,7 @@ import { publicReadLimiter, vervalLimiter, schoolDetailLimiter } from '../securi
 import { createSharedCache } from '../sharedCache.js';
 import { currentEvent, eventId } from '../eventContext.js';
 import { getLoProfile as resolveLoProfile } from '../loProfile.js';
+import { receiptContext, readReceipt, commitAttendanceReceipt } from '../attendanceReceipt.js';
 
 const r = Router();
 const ROLES = ['peserta', 'panitia'];
@@ -390,6 +391,9 @@ const recordAttendance = ah(async (req, res) => {
     q('SELECT * FROM sessions WHERE id=$1 AND (NOT is_test OR $2::boolean)', [ch.s, ch.lo != null]),
   ]);
   if (!person || !session) throw new HttpError(400, 'Data tidak ditemukan');
+  const receipt=receiptContext(req,`self:${person.id}:${ch.lo ?? 'public'}`);
+  const replay=await readReceipt(receipt);
+  if (replay) return res.json(replay);
   if (Date.now() > new Date(session.ends_at).getTime() + 60_000) {
     throw new HttpError(400, 'Sesi absensi sudah ditutup.');
   }
@@ -466,11 +470,15 @@ const recordAttendance = ah(async (req, res) => {
     buf
   );
 
-  const ins = await q(
+  const write = await commitAttendanceReceipt(receipt,
     `INSERT INTO attendance AS current_attendance (person_id, session_id, venue_id, photo_path, lat, lng, accuracy_m, distance_m, status,
        risk_score, flags, samples, device_id, ip, user_agent, client_time)
      SELECT $1,s.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16 FROM sessions s
      WHERE s.id=$2 AND (NOT s.is_test OR $17::boolean)
+       AND now() BETWEEN s.starts_at AND s.ends_at + interval '1 minute'
+       AND s.role IN ($18,'semua')
+       AND (cardinality(COALESCE(s.venue_ids,'{}'))=0 OR $3=ANY(s.venue_ids))
+       AND EXISTS(SELECT 1 FROM people p WHERE p.id=$1 AND p.archived_at IS NULL)
      ON CONFLICT (person_id, session_id) DO UPDATE SET
        photo_history=current_attendance.photo_history || jsonb_build_array(jsonb_build_object(
          'photo_path',current_attendance.photo_path,'at',current_attendance.created_at,
@@ -483,25 +491,19 @@ const recordAttendance = ah(async (req, res) => {
      WHERE current_attendance.status='ditolak' AND $17::boolean RETURNING id, created_at`,
     [person.id, session.id, loc.venue.id, file, loc.lat, loc.lng, loc.accuracy, loc.distance, status, score,
       JSON.stringify(flags), JSON.stringify(compactSamples(samples)), dev, ip, ua,
-      clientTime && !isNaN(new Date(clientTime)) ? new Date(clientTime) : null, ch.lo != null]
+      clientTime && !isNaN(new Date(clientTime)) ? new Date(clientTime) : null, ch.lo != null, person.role],
+    (row)=>({status,at:row.created_at,distance_m:Math.round(loc.distance),venue:loc.venue.name,
+      session:session.name,session_type:session.type,check_in_day:withReportingDay(session).check_in_day,name:person.name})
   );
-  if (!ins.rows[0]) {
+  if (write.replayed) { await deletePhoto(file); return res.json(write.response); }
+  if (!write.result.rows[0]) {
     await deletePhoto(file);
     const { rows: [recorded] } = await q('SELECT status FROM attendance WHERE person_id=$1 AND session_id=$2', [person.id, session.id]);
     if (!recorded) throw new HttpError(400, 'Sesi ini sudah tidak tersedia untuk absensi resmi.');
     throw new HttpError(409, alreadyRecorded(recorded?.status));
   }
 
-  res.json({
-    status,
-    at: ins.rows[0].created_at,
-    distance_m: Math.round(loc.distance),
-    venue: loc.venue.name,
-    session: session.name,
-    session_type: session.type,
-    check_in_day: withReportingDay(session).check_in_day,
-    name: person.name,
-  });
+  res.json(write.response);
 });
 r.post('/attendance', recordAttendance);
 r.post('/lo/attendance', requireAdmin, requireLo, recordAttendance);

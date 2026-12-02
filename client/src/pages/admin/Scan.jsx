@@ -82,6 +82,7 @@ export default function Scan() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const busyRef = useRef(false);
+  const submissionRef = useRef(null);
   const recentRef = useRef(new Map()); // isi QR → waktu terakhir dipindai (hindari dobel)
   const [camErr, setCamErr] = useState(null);
   const [running, setRunning] = useState(true);
@@ -147,7 +148,9 @@ export default function Scan() {
     busyRef.current = true;
     let r;
     try {
-      const d = await api('/admin/scan', { method: 'POST', admin: true, body });
+      const signature=JSON.stringify(body);
+      if (submissionRef.current?.signature!==signature) submissionRef.current={signature,key:crypto.randomUUID()};
+      const d = await api('/admin/scan', { method: 'POST', admin: true, body, idempotencyKey:submissionRef.current.key });
       r = { kind: d.status === 'berhalangan' ? 'unavailable' : 'ok', person: d.person, session: d.session, at: d.at };
     } catch (e) {
       const d = e.data || {};
