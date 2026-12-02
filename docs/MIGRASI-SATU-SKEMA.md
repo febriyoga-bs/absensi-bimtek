@@ -1,5 +1,21 @@
 # Satu skema dan tab kegiatan
 
+## Cakupan Tahap 3, Tahap 4, dan SPAB
+
+Schema operasional tujuan adalah **`public`** untuk ketiga kegiatan: Tahap 3 (`event_id=3`), Tahap 4 (`event_id=4`), dan PKS SPAB (`event_id=5`). Ketiganya memakai tabel `public.event_*` yang sama. Kolom `bimtek_events.schema_name` tetap menyimpan lokasi sumber lama untuk kompatibilitas dan bukan lokasi operasional setelah penanda unified aktif. Jangan mengganti semua nilai kolom ini menjadi `public` karena metadata memiliki constraint unik.
+
+Migrasi menyalin seluruh kegiatan terdaftar selain arsip Tahap 2, termasuk SPAB jika sudah terdaftar. Jika SPAB belum tersedia saat cutover, `provision-pks` mendukung penambahan langsung ke tabel unified tanpa membuat schema operasional baru. Migrasi tidak membuat peserta atau penugasan SPAB fiktif.
+
+Sumber lama `public`, `bimtek_4`, dan `bimtek_5` dipertahankan untuk verifikasi dan pemulihan. Satu schema operasional tidak berarti menghapus schema cadangan. Penghapusan cadangan memerlukan pekerjaan terpisah setelah rekonsiliasi.
+
+Pengujian lokal khusus tiga kegiatan:
+
+```powershell
+node --test server/test/unifiedSpab.test.js
+```
+
+Pengujian ini menyalin 33 kombinasi kegiatan/tabel, memverifikasi checksum, menguji ID yang sama lintas kegiatan melalui RLS, mempertahankan referensi foto dan perwakilan sekolah, serta memeriksa migrasi ulang. Ini tidak membuktikan bahwa database produksi sudah dipindahkan atau kapasitas target telah tercapai.
+
 Runtime mendukung tabel lama sebelum cutover dan tabel `public.event_*` setelah cutover. Setiap tabel operasional baru memiliki `event_id`. Primary key, unique key, dan foreign key menyertakan kegiatan, sehingga ID sesi/peserta yang sama pada dua tahap tidak tertukar. SQL internal tetap memakai nama domain (`people`, `sessions`, dan seterusnya), lalu adapter penyimpanan mengarahkannya ke tabel baru dan menyesuaikan target upsert.
 
 Setiap transaksi runtime memakai role `bimtek_app` yang bukan pemilik tabel dan tidak memiliki `BYPASSRLS`. Policy membatasi baca dan tulis berdasarkan `SET LOCAL app.event_id`. Pemisahan tidak hanya mengandalkan filter tampilan. Koneksi administratif hanya dipakai untuk migrasi, metadata kegiatan, dan pencarian kredensial yang memiliki kondisi kegiatan eksplisit.
