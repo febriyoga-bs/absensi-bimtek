@@ -1,6 +1,7 @@
 import { HttpError } from './util.js';
 import { progressLabels, progressStage, progressStages } from '../../shared/pksProgress.js';
-export const progressSourceUrl = 'https://revitsd.kemendikdasmen.go.id/spab/dashboard-progress?jenis=pks&bimtek=1';
+import { parseHtmlProgressSummary } from './revitProgressHtmlParser.js';
+export const progressSourceUrl = 'https://revitsd.kemendikdasmen.go.id/spab/dashboard-progress';
 export const progressSchoolUrl = 'https://revitsd.kemendikdasmen.go.id/spab/dashboard-progress/sekolah';
 const progressMetrics = progressLabels;
 const decodeHtml = (value) => String(value || '').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ')
@@ -21,13 +22,28 @@ export function parseProgressSchoolPage(html) {
     // content instead of reading a person's name from the old fourth column.
     const statuses = cells.slice(3).map(htmlText).filter(text => progressStage(text) !== null);
     statuses.sort((a, b) => progressStages.indexOf(progressStage(b)) - progressStages.indexOf(progressStage(a)));
-    return { npsn, name, kabKota: htmlText(cells[1]), hotel: htmlText(cells[2]), status: statuses[0] || '' };
+    const statusCell=cells.at(-1),programs=[...statusCell.matchAll(/<div\b[^>]*>([\s\S]*?)<\/div>/gi)].map(([,body])=>body);
+    let achieved;
+    if(programs.length && /<span\b/i.test(statusCell)) {
+      const entries=programs.map(program=>[...program.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/gi)].map(([,text])=>htmlText(text)));
+      const bio=progressStages.slice(0,4);
+      const bioLevels=entries.map(labels=>Math.max(-1,...labels.map(label=>bio.indexOf(progressStage(label)))));
+      achieved=bio.slice(0,Math.min(...bioLevels)+1);
+      // Later milestones are independent and require every program to reach
+      // that exact milestone; never infer them from the highest status alone.
+      for(const metric of progressStages.slice(4))if(entries.every(labels=>labels.some(label=>progressStage(label)===metric)))achieved.push(metric);
+    }
+    return { npsn, name, kabKota: htmlText(cells[1]), hotel: htmlText(cells[2]), status: statuses[0] || '',
+      ...(cells.length>=6?{verifier:htmlText(cells[3])}:{}),
+      ...(achieved?{achieved,stage:achieved.at(-1) || (progressStage(statuses[0])==='tidak_terdata'?'tidak_terdata':'belum_login')}:{}) };
   }).filter(Boolean);
   const totalMatch = htmlText(html).match(/\d[\d.]*\s*[–-]\s*\d[\d.]*\s+dari\s+([\d.]+)\s+sekolah/i);
   return { rows, total: totalMatch ? parseNumber(totalMatch[1]) : rows.length };
 }
 
 export function parseProgressPage(html) {
+  const current=parseHtmlProgressSummary(html,progressSourceUrl);
+  if(current)return current;
   const metricList = [...html.matchAll(/<button\b(?=[^>]*data-progress-open)([^>]*)>([\s\S]*?)<\/button>/gi)]
     .filter(([, attrs]) => /data-hotel=""/i.test(attrs));
   const summary = metricList.map(([, attrs, body]) => {

@@ -5,6 +5,23 @@ Data dipisahkan melalui isolasi kegiatan yang sudah tersedia: `event_id=5`
 pada database unified, atau schema `bimtek_5` pada instalasi legacy.
 Status awal kegiatan adalah `draft`; kegiatan Pelaporan aktif tidak diganti.
 
+## Sumber progres dan peringkat
+
+Ringkasan progres dibaca dari HTML [Dashboard Progress](https://revitsd.kemendikdasmen.go.id/spab/dashboard-progress).
+Peringkat verifikator dibaca secara terpisah dari [tabel kinerja verifikator](https://revitsd.kemendikdasmen.go.id/spab/dashboard-progress/kinerja?jenis=pks&bimtek=1&mode=sudah&by=verifikator&tab=progress).
+Keduanya tidak bergantung pada endpoint ekspor. Pembaca mempertahankan cache lima menit dan peringatan data lama bila sumber gagal setelah ada hasil yang berhasil.
+
+Tabel sumber saat ini memiliki 12 tahap, termasuk RAB disetujui verifikator dan Masuk SK PPK. Kolom ringkasan dan peringkat verifikator mengikuti tahap sumber yang dikenali. Point Progress verifikator dihitung aplikasi dari jumlah capaian semua kolom dibagi jumlah sekolah terdata dan jumlah tahap. Ini skor turunan aplikasi, bukan nilai Point Progress yang disediakan Revit. Capaian dibaca per kolom; tidak disimpulkan kumulatif untuk tahap proposal/PKS. Venue dan LO hanya memperkaya/filter identitas verifikator; angka tetap mencakup seluruh penugasan verifikator pada sumber.
+
+Klik angka verifikator mengambil daftar sekolah HTML dengan ID verifikator sumber, tahap, pencarian dan pagination. Status sekolah dan peringkat LO memakai daftar sekolah HTML terpisah; kegagalan pembacaan rincian tidak menggagalkan ringkasan atau peringkat verifikator. Pembacaan seluruh sekolah mengikuti batas halaman aktual dan menolak halaman berulang/tidak lengkap. Biodata beberapa program mengikuti program paling tertinggal, sedangkan capaian berikutnya harus tercantum pada semua program.
+
+Struktur sumber serta parameter rincian diperiksa melalui browser pada 2 Desember 2026. Tes parser ditambahkan, tetapi eksekusi tes dan build pada sesi ini masih terhalang Windows EPERM; permintaan izin tambahan ditolak otomatis. Verifikasi sebelum deployment:
+
+```powershell
+node --test server/test/pksProgress.test.js server/test/revitProgressHtml.test.js server/test/revitSchoolPages.test.js
+npm run build
+```
+
 ## Akun dan menu
 
 Username admin khusus: `admin.pks.spab`. Pilih **Admin PKS SPAB** pada login.

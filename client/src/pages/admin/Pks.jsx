@@ -7,7 +7,7 @@ import { selectedEvent } from '../../event.js';
 import { personName } from '../../lib/personName.js';
 import { groupPksVerifiers } from '../../lib/pksVerifiers.js';
 import FilterField from '../../components/FilterField.jsx';
-import PksRanking, { rankVerifiers } from './PksRanking.jsx';
+import PksRanking from './PksRanking.jsx';
 import WhatsAppLink from '../../components/WhatsAppLink.jsx';
 import ArrivalImport from './ArrivalImport.jsx';
 import SchoolIdentityAudit from './SchoolIdentityAudit.jsx';
@@ -189,8 +189,7 @@ export default function Pks({ publicView = false }) {
     setRankingStatusesLoading(true);
     setRankingStatusesError('');
     try {
-      const params = new URLSearchParams({ achievements: '1' });
-      const result=await (loView ? api('/pks/progress/statuses?event=5&achievements=1') : request('/progress/statuses', params));
+      const result=await request('/progress/verifier-ranking');
       setRankingStatuses(result);setRankingStatusesError(result._meta?.warning || '');
     } catch (error) { setRankingStatusesError(error.message); }
     finally { setRankingStatusesLoading(false); }
@@ -203,28 +202,35 @@ export default function Pks({ publicView = false }) {
     catch (e) { setSourceRankingError(e.message || 'Peringkat LO dari Revit belum dapat dimuat.'); }
     finally { setSourceRankingLoading(false); }
   }
-  async function loadSchoolDetail(metric, hotel = '', page = 1, query = '') {
+  async function loadSchoolDetail(metric, hotel = '', page = 1, query = '', verifierId = '') {
     setDetailLoading(true);
     setDetailError('');
     try {
       const params = new URLSearchParams({ metric, page: String(page) });
       if (hotel) params.set('hotel', hotel);
       if (query) params.set('q', query);
+      if (verifierId) params.set('verifier_id',verifierId);
       setDetailData(await request('/progress/schools', params));
     } catch (e) { setDetailError(e.message || 'Daftar sekolah dari Revit belum dapat dimuat.'); }
     finally { setDetailLoading(false); }
   }
   function openSchoolDetail(metric, hotel = '') {
-    setDetailContext({ metric, hotel });
+    setDetailContext({ metric, hotel,label:sourceData?.metricLabels?.find(([key])=>key===metric)?.[1] });
     setDetailQuery('');
     setDetailData(null);
     loadSchoolDetail(metric, hotel);
   }
   function openRankingSchools(person, metric) {
+    if(person.source_id){
+      setDetailContext({metric,hotel:'',name:person.name,verifierId:person.source_id,label:rankingStatuses?.metricLabels?.find(([key])=>key===metric)?.[1]});
+      setDetailQuery('');setDetailData(null);
+      loadSchoolDetail(metric,'',1,'',person.source_id);
+      return;
+    }
     const assigned = person.schools ?? [...new Map(rankingData.schools
       .filter(school => school.venue === person.venue && school.lo === person.name)
       .map(school => [String(school.npsn), school])).values()];
-    const schools = assigned.filter(school => metric === 'total' || hasProgressStage((rankingStatuses || schoolStatuses)?.[school.npsn], metric));
+    const schools = assigned.filter(school => metric === 'total' || hasProgressStage(schoolStatuses?.[school.npsn], metric));
     setDetailContext({ metric, hotel: person.venue, name: person.name, schools });
     setDetailQuery('');
     setDetailLoading(false);
@@ -272,15 +278,12 @@ export default function Pks({ publicView = false }) {
   const search = query.trim().toLocaleLowerCase('id');
   const verifiers = groupPksVerifiers(data?.verifiers, data?.schools);
   const rankingData = loView ? globalRoster : data;
-  const rankingVerifiers = loView ? groupPksVerifiers(globalRoster?.verifiers, globalRoster?.schools) : verifiers;
   const filterData = rankingView ? rankingData : data;
   const verifierOptions = [...new Set((data?.schools || [])
     .filter(row => (!venue || row.venue === venue) && (!owner || row.lo === owner))
     .map(row => row.facilitator).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'id'));
-  const verifierRanking = view === 'verifierRanking' && rankingStatuses && rankingData
-    ? { owners: rankVerifiers(rankingVerifiers, rankingData.schools, rankingStatuses) }
-    : null;
+  const verifierRanking = view === 'verifierRanking' ? rankingStatuses : null;
   const matchesDirectoryFilters = (row, rowView) => (!status || rowView !== 'schools' || hasProgressStage(schoolStatuses?.[row.npsn], status))
     && (!verifier || rowView !== 'schools' || row.facilitator === verifier)
     && (!venue || row.venue === venue) && (!owner || (rowView === 'verifiers' ? row.los.includes(owner) : (rowView === 'lo' ? row.name : row.lo) === owner))
@@ -302,6 +305,8 @@ export default function Pks({ publicView = false }) {
   const filtered = query || venue || owner || (view === 'schools' && (status || verifier)) || (showArrivalFilter && arrivalFilter);
   const progressMetrics = new Map((sourceData?.metrics || []).map(item => [item.metric, item]));
   const progressTotal = progressMetrics.get('total')?.value || 0;
+  const summaryMetricLabels=sourceData?.metricLabels || progressMetricLabels;
+  const summaryGroups=sourceData?.groups || progressGroups;
   return <div className="pks-page">
     <header className="pks-heading">
       {!publicView && user?.role === 'admin' && <p className="pks-heading__import-time" aria-live="polite">
@@ -327,7 +332,7 @@ export default function Pks({ publicView = false }) {
         {sourceError && <div className="alert alert--err" role="alert">Data dashboard sumber belum dapat dimuat: {sourceError} <button className="btn btn--sm" onClick={loadSource}>Coba lagi</button></div>}
         {sourceData && <>
           <div className="pks-progress-cards">
-            {progressMetricLabels.map(([key, fallback]) => {
+            {summaryMetricLabels.map(([key, fallback]) => {
               const metric = progressMetrics.get(key);
               return <article className="pks-progress-card" key={key}><span>{metric?.label || fallback}</span><button type="button" className="pks-progress-count" onClick={() => openSchoolDetail(key)} aria-label={`Lihat sekolah: ${metric?.label || fallback}`}><strong>{number.format(metric?.value || 0)}</strong></button><small>{metric?.percent || percent(metric?.value || 0, progressTotal)}</small></article>;
             })}
@@ -335,24 +340,24 @@ export default function Pks({ publicView = false }) {
           <div className="pks-progress-table-section">
             <div className="pks-progress-table-scroll" tabIndex={0} role="region" aria-label="Progres dashboard SPAB per venue">
               <table className="pks-progress-table">
-                <colgroup><col className="pks-progress-hotel-column" />{progressMetricLabels.map(([key]) => <col key={key} />)}</colgroup>
+                <colgroup><col className="pks-progress-hotel-column" />{summaryMetricLabels.map(([key]) => <col key={key} />)}</colgroup>
                 <thead>
-                  <tr><th rowSpan="2" scope="col">Venue</th><th rowSpan="2" scope="col">Total sekolah</th>{progressGroups.map(group => <th className={group.className} colSpan={group.metrics.length} scope="colgroup" key={group.label}>{group.label}</th>)}<th rowSpan="2" scope="col">Tidak terdata</th></tr>
-                  <tr>{progressMetricLabels.slice(1, -1).map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr>
+                  <tr><th rowSpan="2" scope="col">Venue</th><th rowSpan="2" scope="col">Total sekolah</th>{summaryGroups.map(group => <th className={group.className} colSpan={group.metrics.length} scope="colgroup" key={group.label}>{group.label}</th>)}<th rowSpan="2" scope="col">Tidak terdata</th></tr>
+                  <tr>{summaryMetricLabels.slice(1, -1).map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr>
                 </thead>
-                <tbody>{sourceData.hotels.map(hotel => <tr key={hotel.hotel}><th scope="row">{hotel.hotel}</th>{progressMetricLabels.map(([key]) => { const value = hotel.metrics[key] || 0; return <td key={key}><button type="button" className="pks-progress-count" onClick={() => openSchoolDetail(key, hotel.hotel)} aria-label={`Lihat ${number.format(value)} sekolah: ${key} di ${hotel.hotel}`}><strong>{number.format(value)}</strong></button>{key !== 'tidak_terdata' && <small>{percent(value, hotel.metrics.total || 0)}</small>}</td>; })}</tr>)}</tbody>
-                <tfoot><tr><th scope="row">TOTAL</th>{progressMetricLabels.map(([key]) => <td key={key}>{number.format(progressMetrics.get(key)?.value || 0)}</td>)}</tr></tfoot>
+                <tbody>{sourceData.hotels.map(hotel => <tr key={hotel.hotel}><th scope="row">{hotel.hotel}</th>{summaryMetricLabels.map(([key]) => { const value = hotel.metrics[key] || 0; return <td key={key}><button type="button" className="pks-progress-count" onClick={() => openSchoolDetail(key, hotel.hotel)} aria-label={`Lihat ${number.format(value)} sekolah: ${key} di ${hotel.hotel}`}><strong>{number.format(value)}</strong></button>{key !== 'tidak_terdata' && <small>{percent(value, hotel.metrics.total || 0)}</small>}</td>; })}</tr>)}</tbody>
+                <tfoot><tr><th scope="row">TOTAL</th>{summaryMetricLabels.map(([key]) => <td key={key}>{number.format(progressMetrics.get(key)?.value || 0)}</td>)}</tr></tfoot>
               </table>
             </div>
           </div>
           <div className="pks-progress-mobile">
             {sourceData.hotels.map((hotel, index) => (
               <MobileVenueProgress key={hotel.hotel} venue={hotel.hotel} open={index === 0}
-                metrics={hotel.metrics} onShowSchools={openSchoolDetail} />
+                metrics={hotel.metrics} onShowSchools={openSchoolDetail} stageGroups={summaryGroups} metricLabels={summaryMetricLabels} />
             ))}
             <MobileVenueProgress
-              metrics={Object.fromEntries(progressMetricLabels.map(([key]) => [key, progressMetrics.get(key)?.value]))}
-              onShowSchools={openSchoolDetail} />
+              metrics={Object.fromEntries(summaryMetricLabels.map(([key]) => [key, progressMetrics.get(key)?.value]))}
+              onShowSchools={openSchoolDetail} stageGroups={summaryGroups} metricLabels={summaryMetricLabels} />
           </div>
           <p className="pks-progress-footnote">Sumber data: <a href={sourceData.source} target="_blank" rel="noreferrer">revitsd.kemendikdasmen.go.id</a>{sourceData.updatedAt ? ` · diperbarui ${sourceData.updatedAt}` : ''}</p>
         </>}
@@ -453,23 +458,23 @@ export default function Pks({ publicView = false }) {
       onClose={() => { setDetailContext(null); setDetailData(null); setDetailError(''); }}
       onSearch={() => detailContext.schools
         ? showVerifierSchools(detailContext.schools, 1, detailQuery)
-        : loadSchoolDetail(detailContext.metric, detailContext.hotel, 1, detailQuery.trim())}
+        : loadSchoolDetail(detailContext.metric, detailContext.hotel, 1, detailQuery.trim(),detailContext.verifierId)}
       onPage={(page) => detailContext.schools
         ? showVerifierSchools(detailContext.schools, page, detailQuery)
-        : loadSchoolDetail(detailContext.metric, detailContext.hotel, page, detailQuery.trim())}
+        : loadSchoolDetail(detailContext.metric, detailContext.hotel, page, detailQuery.trim(),detailContext.verifierId)}
     />}
   </div>;
 }
 
-function MobileVenueProgress({ venue, metrics, open, onShowSchools }) {
+function MobileVenueProgress({ venue, metrics, open, onShowSchools,stageGroups=progressGroups,metricLabels=progressMetricLabels }) {
   const groups = [
     { metrics: ['total'] },
-    ...progressGroups,
+    ...stageGroups,
     { metrics: ['tidak_terdata'] },
   ];
   const total = metrics.total || 0;
   const venueLabel = venue || 'Semua venue';
-  const labels = new Map(progressMetricLabels);
+  const labels = new Map(metricLabels);
 
   return <details className="pks-progress-mobile__venue" open={open}>
     <summary>{venueLabel} <small>{number.format(total)} sekolah</small></summary>
@@ -524,7 +529,7 @@ function SchoolRevitStatus({ status, loading, failed }) {
 }
 
 function ProgressSchoolsDialog({ context, data, error, loading, query, onQueryChange, onClose, onSearch, onPage }) {
-  const metricLabel = progressMetricLabels.find(([key]) => key === context.metric)?.[1] || context.metric;
+  const metricLabel = context.label || progressMetricLabels.find(([key]) => key === context.metric)?.[1] || context.metric;
   const pages = Math.max(1, Math.ceil((data?.total || 0) / (data?.pageSize || 20)));
   const start = data?.total ? ((data.page - 1) * data.pageSize) + 1 : 0;
   const end = Math.min(data?.total || 0, (data?.page || 1) * (data?.pageSize || 20));

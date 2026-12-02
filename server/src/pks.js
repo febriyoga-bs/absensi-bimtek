@@ -1,4 +1,5 @@
-import { loadRevitProgressJson } from './revitProgressJson.js';
+import { loadHtmlProgressSummary,loadHtmlVerifierRanking,loadHtmlProgressSchools,loadHtmlSchoolPage } from './revitProgressHtml.js';
+import { htmlProgressLabels } from './revitProgressHtmlParser.js';
 import { progressLabels, progressStages, progressStage } from '../../shared/pksProgress.js';
 import { Router } from 'express';
 import { q } from './db.js';
@@ -37,15 +38,14 @@ export const pksStatuses = ['belum_diterima', 'menunggu_verifikasi', 'perlu_perb
 
 const progressMetrics = progressLabels;
 const staleWarning='Revit sementara tidak tersedia. Menampilkan data terakhir yang berhasil dimuat; data ini belum diperbarui.';
-const progressCache = createAsyncCache({ ttl: 300000, maxEntries: 3, staleIfError:1800000,
+const progressCache = createAsyncCache({ ttl: 300000, maxEntries: 8, staleIfError:1800000,
   describeStale:value=>Object.assign(value instanceof Map?new Map(value):Array.isArray(value)?[...value]:{...value},
     {stale:true,warning:staleWarning}) });
-function loadProgressExport() {
-  return progressCache.get('export', loadRevitProgressJson);
+function loadProgressSummary() {
+  return progressCache.get('summary-html', loadHtmlProgressSummary);
 }
 async function loadProgressSchools() {
-  const data=await loadProgressExport();
-  return Object.assign([...data.schools],data.stale?{stale:true}:{});
+  return progressCache.get('schools-html',loadHtmlProgressSchools);
 }
 
 const metricForProgressStatus = progressStage;
@@ -82,7 +82,7 @@ pksRoutes.get('/', ah(async (req, res) => {
 
 progressRoutes.get('/', ah(async (_req, res) => {
   if (eventId() !== 5) throw new HttpError(404, 'Rekap ini hanya tersedia untuk Bimtek PKS SPAB.');
-  const {schools,...source}=await loadProgressExport();
+  const source=await loadProgressSummary();
   res.set('Cache-Control', 'private, max-age=60');
   res.json(source);
 }));
@@ -93,17 +93,26 @@ progressRoutes.get('/schools', ah(async (req, res) => {
   const hotel = String(req.query.hotel || '');
   const query = String(req.query.q || '').trim();
   const page = Number(req.query.page || 1);
-  if (!progressMetrics.some(([key]) => key === metric)) throw new HttpError(400, 'Tahap progres tidak valid.');
-  if (hotel.length > 120 || query.length > 120 || !Number.isSafeInteger(page) || page < 1 || page > 1000) throw new HttpError(400, 'Filter daftar sekolah tidak valid.');
-  const source=await loadProgressExport();
-  const term=query.toLocaleLowerCase('id');
-  const rows=source.schools.filter(row=>(!hotel || row.hotel===hotel)
-    && (!term || [row.npsn,row.name,row.kabKota].some(value=>value.toLocaleLowerCase('id').includes(term)))
-    && (metric==='total' || (metric==='tidak_terdata'?row.stage===metric:row.achieved.includes(metric))));
-  const pageSize=20;
+  const verifier=String(req.query.verifier_id || '');
+  if (!htmlProgressLabels.some(([key]) => key === metric)) throw new HttpError(400, 'Tahap progres tidak valid.');
+  if (hotel.length > 120 || query.length > 120 || !Number.isSafeInteger(page) || page < 1 || page > 1000 || (verifier && !/^\d{1,12}$/.test(verifier))) throw new HttpError(400, 'Filter daftar sekolah tidak valid.');
+  const source=await loadHtmlSchoolPage({hotel,page,metric,query,verifier});
   res.set('Cache-Control', 'private, max-age=60');
-  res.json({rows:rows.slice((page-1)*pageSize,page*pageSize),total:rows.length,metric,hotel,page,pageSize,
-    ...(source.stale?{stale:true,warning:staleWarning}:{})});
+  res.json(source);
+}));
+
+progressRoutes.get('/verifier-ranking',ah(async(_req,res)=>{
+  if(eventId()!==5)throw new HttpError(404,'Rekap ini hanya tersedia untuk Bimtek PKS SPAB.');
+  const source=await progressCache.get('verifier-html',loadHtmlVerifierRanking);
+  const {rows:[roster]}=await q("SELECT data->'schools' AS schools FROM assignment_roster WHERE id=1");
+  const nameKey=value=>String(value || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  const owners=source.owners.map(row=>{
+    const assigned=(roster?.schools || []).filter(school=>nameKey(school.facilitator)===nameKey(row.name));
+    const venues=[...new Set(assigned.map(school=>school.venue).filter(Boolean))];
+    return {...row,venues,venue:venues.join('; '),los:[...new Set(assigned.map(school=>school.lo).filter(Boolean))]};
+  });
+  res.set('Cache-Control','private, max-age=60');
+  res.json({...source,owners});
 }));
 
 progressRoutes.get('/lo-ranking', ah(async (_req, res) => {
@@ -111,11 +120,11 @@ progressRoutes.get('/lo-ranking', ah(async (_req, res) => {
   const ranking = await progressCache.get('lo-ranking', async () => {
     const [rosterResult, source] = await Promise.all([
       q('SELECT data FROM assignment_roster WHERE id=1'),
-      loadProgressExport(),
+      loadProgressSchools(),
     ]);
     const roster = rosterResult.rows[0]?.data;
     if (!roster?.schools || !roster?.lo) throw new HttpError(503, 'Data penugasan LO belum tersedia.');
-    const sourceSchools = source.schools;
+    const sourceSchools = source;
     const achievements = new Map(sourceSchools.map(row=>[row.npsn,new Set(row.achieved)]));
     const schoolByNpsn = new Map(roster.schools.map(school => [String(school.npsn), school]));
     const ownerByName = new Map(roster.lo.map(owner => [`${owner.venue}:${owner.name}`, {
@@ -155,7 +164,7 @@ progressRoutes.get('/lo-ranking', ah(async (_req, res) => {
       previous = owner.overall;
       owner.rank = owner.overall == null ? null : rank;
     });
-    return { source: source.source, updatedAt: source.updatedAt, owners, totalSourceSchools: sourceSchools.length,
+    return { source: 'https://revitsd.kemendikdasmen.go.id/spab/dashboard-progress', updatedAt: null, owners, totalSourceSchools: sourceSchools.length,
       ...(source.stale?{stale:true,warning:staleWarning}:{}) };
   });
   res.set('Cache-Control', 'private, max-age=60');
@@ -170,8 +179,9 @@ progressRoutes.get('/statuses', ah(async (req, res) => {
   const allowed = new Set((roster?.schools || [])
     .filter(row => !req.user || req.user.role === 'admin' || (own && row.venue === own.venue && row.lo === own.name))
     .map(row => String(row.npsn)));
-  // One cached export supplies every stage and school.
-  const schools = await loadProgressSchools([{ hotel: '' }]);
+  // School membership comes from the HTML detail pages, independent of summary
+  // and verifier ranking so a detail-source outage cannot break those views.
+  const schools = await loadProgressSchools();
   res.json({...Object.fromEntries(schools.filter(row => allowed.has(row.npsn)).map(row => [row.npsn, {
     stage: row.stage ?? metricForProgressStatus(row.status), label: row.status,
     achieved: row.achieved,
