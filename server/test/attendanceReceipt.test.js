@@ -36,6 +36,10 @@ test('concurrent identical attendance receipts commit once and changed data cann
       await assert.rejects(readReceipt(changed),error=>error.status===409);
       const differentActor=receiptContext(req,'LO 2');
       assert.equal(await readReceipt(differentActor),null);
+      const failing=receiptContext({get:()=> 'synthetic-failing-key-123',body:{person:2}},'LO 1');
+      await assert.rejects(commitAttendanceReceipt(failing,
+        "INSERT INTO attendance(person_id,session_id,status) VALUES(2,1,'valid') RETURNING id",[],()=>{throw new Error('Response failure');}),/Response failure/);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM public.event_attendance')).rows[0].n,1);
     });
     await eventContext.run({id:5},async()=>assert.equal(await readReceipt(receiptContext(req,'LO 1')),null));
   } finally {

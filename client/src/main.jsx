@@ -27,6 +27,7 @@ const ArrivalRecap = lazy(() => import('./pages/admin/ArrivalRecap.jsx'));
 const PublicDashboard = lazy(() => import('./pages/PublicDashboard.jsx'));
 const AttendancePhoto = lazy(() => import('./pages/admin/AttendancePhoto.jsx'));
 const ChangePassword = lazy(() => import('./pages/admin/ChangePassword.jsx'));
+const Absen = lazy(() => import('./pages/Absen.jsx'));
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -37,6 +38,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <Suspense fallback={<p style={{ padding: 24 }}><Loading /></p>}>
       <Routes>
         <Route path="/" element={<Home />} />
+        {import.meta.env.VITE_PUBLIC_SELF_CHECK_IN==='true' && <>
+          <Route path="/absen/peserta" element={<Absen role="peserta" />} />
+          <Route path="/absen/panitia" element={<Absen role="panitia" />} />
+        </>}
         <Route path="/dashboard/:section?" element={<PublicDashboard />} />
         <Route path="/pks" element={<AdminLayout publicView />}>
           <Route index element={<Pks publicView />} />

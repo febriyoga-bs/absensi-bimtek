@@ -149,7 +149,7 @@ export default function Scan() {
     busyRef.current = true;
     let r;
     try {
-      const signature=JSON.stringify(body);
+      const signature=JSON.stringify([selectedEvent()?.id,body]);
       if (submissionRef.current?.signature!==signature) submissionRef.current={signature,key:crypto.randomUUID(),
         body:await prepareAttendancePhoto(body,'/admin/scan/photo-upload',true)};
       const d = await api('/admin/scan', { method: 'POST', admin: true, body:submissionRef.current.body, idempotencyKey:submissionRef.current.key });

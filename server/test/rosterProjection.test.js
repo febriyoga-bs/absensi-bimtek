@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
+import { projectedMappingsSql } from '../src/rosterProjection.js';
 
 test('projection preserves duplicate school identities, event isolation and transactional import parity', async () => {
   const db = new PGlite();
@@ -26,6 +27,9 @@ test('projection preserves duplicate school identities, event isolation and tran
       assert.equal(assignment.position_key,'bendahara');
       assert.deepEqual(assignment.school_ids,['12345678','87654321']);
       assert.deepEqual(assignment.entry,roster.attendance_assignments['1'][0]);
+      const {rows:matches}=await db.query(`WITH active_owners AS (SELECT 1 AS id,'LO A'::text AS name,1 AS venue_id),
+        candidate_people AS (SELECT 1 AS venue_id) ${projectedMappingsSql}`);
+      assert.deepEqual(matches,[{account_id:1,lo_name:'LO A',venue_id:1,code:'b-1',position:'bendahara',name_key:'testperson',school_ids:['12345678','87654321']}]);
       await db.exec('ROLLBACK');
     }
     await db.exec('BEGIN');

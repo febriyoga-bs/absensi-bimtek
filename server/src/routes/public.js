@@ -491,7 +491,9 @@ const recordAttendance = ah(async (req, res) => {
        AND now() BETWEEN s.starts_at AND s.ends_at + interval '1 minute'
        AND s.role IN ($18,'semua')
        AND (cardinality(COALESCE(s.venue_ids,'{}'))=0 OR $3=ANY(s.venue_ids))
-       AND EXISTS(SELECT 1 FROM people p WHERE p.id=$1 AND p.archived_at IS NULL)
+       AND EXISTS(SELECT 1 FROM people p WHERE p.id=$1 AND p.archived_at IS NULL
+         AND p.role=$18 AND (p.venue_id IS NULL OR p.venue_id=$3))
+       AND EXISTS(SELECT 1 FROM venues v WHERE v.id=$3 AND v.active)
      ON CONFLICT (person_id, session_id) DO UPDATE SET
        photo_history=current_attendance.photo_history || jsonb_build_array(jsonb_build_object(
          'photo_path',current_attendance.photo_path,'at',current_attendance.created_at,

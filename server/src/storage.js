@@ -22,6 +22,8 @@ function client() {
     s3 = new S3Client({
       region: 'auto',
       forcePathStyle: true,
+      requestChecksumCalculation:'WHEN_REQUIRED',
+      responseChecksumValidation:'WHEN_REQUIRED',
       endpoint: process.env.R2_ENDPOINT || `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
       credentials: {
         accessKeyId: process.env.R2_ACCESS_KEY_ID,
