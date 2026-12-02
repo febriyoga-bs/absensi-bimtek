@@ -26,12 +26,13 @@ const url=path=>`${base}/api${path}${path.includes('?')?'&':'?'}event=${fixtures
 export function setup(){
   const response=http.get(`${base}/api/scalability`,{tags:{name:'staging-safety-check'}});
   if(response.status!==200 || response.json('kind')!=='scalability-staging')throw new Error('Target did not identify itself as a staging load-test server');
+  // Target is 100 already-active LO, so warm login sequentially before the burst.
+  return {logins:mode==='self'?[]:fixtures.owners.map(owner=>requireOK(post('/admin/login',owner),'LO warm login'))};
 }
 function post(path,body,headers={}){return http.post(url(path),JSON.stringify(body),{headers:{'Content-Type':'application/json',...headers},tags:{name:path}});}
 function requireOK(response,label){if(!check(response,{[label]:r=>r.status===200}))fail(label);return response.json();}
-let login;
-export function loRead(){
-  if(!login){const user=fixtures.owners[(__VU-1)%fixtures.owners.length];login=requireOK(post('/admin/login',user),'LO login');}
+export function loRead(data){
+  const login=data.logins[(__VU-1)%data.logins.length];
   const headers={Authorization:`Bearer ${login.token}`};
   const path='/admin/scan/participants?category=sekolah&lo_id=mine';
   requireOK(http.get(url(path),{headers,tags:{name:'/admin/scan/participants'}}),'LO directory');

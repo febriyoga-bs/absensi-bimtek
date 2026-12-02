@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createAsyncCache } from './asyncCache.js';
 import { eventId } from './eventContext.js';
 import { HttpError } from './util.js';
+import { recordCache } from './performance.js';
 
 const unlock = "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end";
 const publish = "if redis.call('GET',KEYS[1])==ARGV[1] then redis.call('SET',KEYS[2],ARGV[2],'PX',ARGV[3]); redis.call('DEL',KEYS[1]); return 1 else return 0 end";
@@ -38,9 +39,11 @@ export function createSharedCache({namespace,ttl=10000,maxEntries=32,revision=as
         let acquired;
         try {
           const saved = await command(['GET',cacheKey]);
-          if (saved!==null) return JSON.parse(saved);
+          if (saved!==null) { recordCache('shared_hit'); return JSON.parse(saved); }
+          recordCache('shared_miss');
           acquired = await command(['SET',lockKey,owner,'NX','PX','10000']);
         } catch {
+          recordCache('shared_fallback');
           unavailableUntil=Date.now()+5000;
           return fallback.get(scopedKey,load);
         }
@@ -57,6 +60,7 @@ export function createSharedCache({namespace,ttl=10000,maxEntries=32,revision=as
           }
         }
         const until = Date.now()+2000;
+        recordCache('shared_wait');
         while (Date.now()<until) {
           await new Promise(resolve=>setTimeout(resolve,100));
           try {
